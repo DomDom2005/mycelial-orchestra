@@ -20,6 +20,7 @@ myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 - [Co to robi](#co-to-robi)
 - [Szybki start](#szybki-start)
 - [Polecenia](#polecenia)
+- [Granie na żywo](#granie-na-żywo)
 - [Jak wygląda jedna tura](#jak-wygląda-jedna-tura)
 - [Jak liczymy odpowiedź](#jak-liczymy-odpowiedź)
 - [Jak działa AI](#jak-działa-ai)
@@ -40,6 +41,7 @@ myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 | Analiza | `analysis.py` | usuwanie dryfu, wykrywanie skoków, odpowiedź na turę |
 | Statystyka | `stats.py` | testy permutacyjne, delta Cliffa, bootstrap, poprawka BH |
 | Test pamięci | `drift.py` | porównanie dnia pierwszego z ostatnim |
+| Granie na żywo | `live.py` | rytm z klawiatury, głośnik, MIDI i nagranie w trakcie tur |
 | Sonifikacja | `sonify.py` | sygnał → MIDI i WAV, bez zewnętrznego syntezatora |
 | AI | `ai/` | regresja bayesowska na cechach rytmu, Thompson albo UCB |
 | Przebieg | `experiment.py` | pętla tur, bezpieczeństwo, nauka w locie |
@@ -83,6 +85,7 @@ pracy przez Wi-Fi zamiast `--port` podaj `--host 192.168.1.42`.
 | `myco demo` | cały eksperyment na symulatorze: dane, raport, MIDI, WAV |
 | `myco doctor` | czy układ odpowiada, jaki ma szum i rozdzielczość |
 | `myco listen` | etap 2: zapis bez bodźców przez zadaną liczbę godzin |
+| `myco play` | jam session: ty podajesz rytm, grzybnia odpowiada na żywo |
 | `myco run` | etapy 4–6: tury z rytmem, AI na przemian z losowaniem |
 | `myco analyze` | analiza zapisanej sesji, porównanie grup, test pamięci |
 | `myco report` | raport z czterema kryteriami sukcesu |
@@ -95,6 +98,28 @@ Każde polecenie przyjmuje `--json` (wynik do dalszego przetwarzania),
 `--config plik.toml` oraz `--simulate`. Przydatne przy próbach:
 `--turn-scale 0.05` skraca wszystkie fazy tury dwudziestokrotnie, zachowując
 proporcje.
+
+## Granie na żywo
+
+```bash
+pip install -e ".[live]"                          # głośnik; MIDI: ".[midi]"
+myco play --simulate --speed 60 --sound speaker   # próba bez sprzętu, tura w 20 s
+myco play --host 192.168.1.42 --sound speaker     # z prawdziwą grzybnią
+```
+
+W fazie ciszy program pyta o rytm. Enter pozwala go wystukać dowolnym klawiszem
+w takt odliczania, można też wpisać wzór (`x..x..x.`), `ai` (rytm dobiera AI),
+`cisza` albo `koniec`. Zapis trwa w czasie namysłu, więc cisza tylko się
+wydłuża.
+
+Słychać trzy rzeczy: wybrany rytm, pojedyncze dźwięki z bieżącego poziomu
+napięcia, a po fazie słuchania całą odpowiedź przyspieszoną 30 razy. W czasie
+impulsów i minutę po nich instrument milczy, bo wtedy grałaby elektronika.
+`--record plik.wav` zapisuje to, co słychać. `--sound` i `--record` działają też
+w `myco run` i `myco listen`.
+
+Rytmy człowieka mają w danych osobną etykietę (`human`) i nie wchodzą do
+porównania AI z losowaniem.
 
 ## Jak wygląda jedna tura
 
@@ -300,6 +325,9 @@ poprawiasz jeden plik, a testy pokażą, co przestało działać.
 
 **Czego ten kod nie wie**
 
+- Jak zachowa się prawdziwy układ. Firmware się kompiluje, a protokół ma testy
+  na udawanym układzie, ale nic nie działało jeszcze na fizycznym ESP32. Głośnik
+  i port MIDI też nie były sprawdzone na prawdziwym urządzeniu.
 - Czy grzybnia w ogóle odpowie na ±0,5 V. Dlatego symulator ma przełącznik
   `--response-strength 0`: scenariusz „etap 4 się nie udał" musi przechodzić
   przez cały program tak samo, bez wywrotki.

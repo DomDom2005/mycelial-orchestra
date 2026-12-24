@@ -13,7 +13,19 @@ Każde pudełko ma pięć elektrod (igły ze stali nierdzewnej, bez powłoki):
 | M− | pomiar, wejście ujemne ADS1115 |
 | S+ | bodziec, wyjście z multipleksera przez opornik 10 kΩ |
 | S− | bodziec, powrót do drugiego wyjścia analogowego przez opornik 10 kΩ |
-| REF | masa układu, wbita z brzegu pudełka |
+| REF | punkt 1,65 V z dzielnika (patrz niżej), wbita z brzegu pudełka |
+
+**REF nie idzie do masy.** Wyjścia impulsów stoją w spoczynku na 1,65 V, a S−
+jest z pudełkiem połączone na stałe. Gdyby REF był na masie, przez próbkę
+płynąłby bez przerwy prąd stały (1,65 V przez opornik 10 kΩ, do 165 µA), czyli
+dokładnie to, czego unikamy impulsem dwufazowym. Dlatego REF bierzemy ze środka
+dzielnika: opornik 10 kΩ od 3V3 do punktu środkowego, drugi 10 kΩ od punktu
+środkowego do GND i kondensator 100 nF równolegle do tego drugiego. Ten sam
+punkt trzyma wejścia ADS1115 w połowie zakresu, a one nie mierzą napięć poniżej
+masy. Jeden dzielnik wystarczy na wszystkie pudełka.
+
+Zanim podłączysz bodziec do grzybni, zmierz multimetrem napięcie między S− a
+REF w spoczynku. Powinno być poniżej 0,05 V.
 
 Pomiar i bodziec idą osobnymi parami, a elektrody pomiarowe są bliżej siebie
 (ok. 2 cm) niż para stymulująca. Dzięki temu artefakt impulsu jest mniejszy, a
@@ -87,13 +99,17 @@ upływu przez próbkę.
 
 Zanim wbijesz igły w grzybnię:
 
-1. Zamiast każdego pudełka podłącz opornik 100 kΩ między wejścia różnicowe.
+1. Zamiast każdego pudełka podłącz opornik 100 kΩ między wejścia różnicowe, a
+   wejście ujemne połącz z REF (inaczej wejścia wiszą w powietrzu).
 2. Uruchom `myco doctor --port COM3`, żeby sprawdzić, czy wszystkie osiem
    kanałów odpowiada.
 3. Uruchom `myco listen --port COM3 --hours 12 --out data/sucho`, a potem
    `myco analyze data/sucho --quality`.
 4. Szum (`szum_mv`) powinien zejść poniżej 0,1 mV. Jeśli jest wyższy, sprawdź
    masę, długość przewodów i czy coś nie wisi na gniazdku.
+
+Na sam początek, z jednym modułem ADS1115, służy `configs/koszyk1.toml`: jedno
+pudełko i jeden opornik kontrolny.
 
 W konfiguracji możesz oznaczyć takie kanały grupą `resistor`, żeby analiza
 traktowała je jako kontrolę sprzętową.

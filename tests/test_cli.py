@@ -156,3 +156,17 @@ def test_bledna_sciezka_daje_komunikat(capsys: pytest.CaptureFixture[str]) -> No
 def test_zla_amplituda_jest_odrzucana(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["doctor", "--simulate", "--amplitude", "5.0"]) == 1
     assert "max_amplitude_v" in capsys.readouterr().err
+
+
+def test_pierwszy_uklad_z_koszyka_1(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """Droga z instrukcji montazu: podsluch jednego pudelka, jakosc i muzyka."""
+    config = str(Path(__file__).resolve().parents[1] / "configs" / "koszyk1.toml")
+    out = tmp_path / "nasluch"
+    assert (
+        main(["listen", "--simulate", "--config", config, "--hours", "1", "--out", str(out)]) == 0
+    )
+    assert load_session(out).channel_names == ("live1", "opornik")
+    capsys.readouterr()
+    assert main(["analyze", str(out), "--quality", "--permutations", "50"]) == 0
+    assert "opornik" in capsys.readouterr().out
+    assert main(["sonify", str(out), "--only-live", "--out", str(tmp_path / "muzyka")]) == 0

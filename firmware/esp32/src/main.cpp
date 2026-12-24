@@ -46,7 +46,8 @@ constexpr int kPinLed = 2;
 // -- adresy i kanaly ---------------------------------------------------------
 constexpr uint8_t kAdsAddresses[4] = {0x48, 0x49, 0x4A, 0x4B};
 constexpr int kMuxPerAddress[2] = {0, 3};  // kody MUX: AIN0-AIN1 oraz AIN2-AIN3
-constexpr uint8_t kSht31Address = 0x44;
+// Moduly z SHT31 i SHT35 maja fabrycznie jeden albo drugi adres.
+constexpr uint8_t kSht31Addresses[2] = {0x44, 0x45};
 
 constexpr int kAdsRegConversion = 0x00;
 constexpr int kAdsRegConfig = 0x01;
@@ -191,15 +192,15 @@ uint8_t crc8(const uint8_t* data, int len) {
   return crc;
 }
 
-bool readSht31(float* temperature_c, float* humidity_pct) {
-  Wire.beginTransmission(kSht31Address);
+bool readSht31At(uint8_t address, float* temperature_c, float* humidity_pct) {
+  Wire.beginTransmission(address);
   Wire.write(0x2C);
   Wire.write(0x06);
   if (Wire.endTransmission() != 0) {
     return false;
   }
   delay(20);
-  if (Wire.requestFrom(kSht31Address, static_cast<uint8_t>(6)) != 6) {
+  if (Wire.requestFrom(address, static_cast<uint8_t>(6)) != 6) {
     return false;
   }
   uint8_t buffer[6];
@@ -214,6 +215,15 @@ bool readSht31(float* temperature_c, float* humidity_pct) {
   *temperature_c = -45.0f + 175.0f * static_cast<float>(raw_t) / 65535.0f;
   *humidity_pct = 100.0f * static_cast<float>(raw_h) / 65535.0f;
   return true;
+}
+
+bool readSht31(float* temperature_c, float* humidity_pct) {
+  for (const uint8_t address : kSht31Addresses) {
+    if (readSht31At(address, temperature_c, humidity_pct)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // -- multiplekser i impulsy --------------------------------------------------

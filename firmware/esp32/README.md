@@ -45,9 +45,9 @@ Od układu do komputera:
 
 | Linia | Znaczenie |
 |-------|-----------|
-| `D <seq> <t_ms> <uv0> ... <uv7>` | próbka ośmiu kanałów |
+| `D <seq> <t_ms> <uv0> ... <uv7>` | próbka ośmiu kanałów; `nan`, gdy moduł nie odpowiada |
 | `E <t_ms> <mdeg_c> <mpct_rh>` | temperatura (m°C) i wilgotność (m%) |
-| `S <t_ms> <mux> <mv> <wzor>` | potwierdzenie zagranego rytmu |
+| `S <t_ms> <maska> <mv> <wzor>` | potwierdzenie zagranego rytmu |
 | `L <t_ms> <poziom> <tekst>` | komunikat diagnostyczny |
 | `R <token> <status>` | odpowiedź na polecenie (`OK` albo kod błędu) |
 | `# <tekst>` | komentarz, pomijany |
@@ -57,7 +57,7 @@ Od komputera do układu:
 | Linia | Znaczenie |
 |-------|-----------|
 | `C <token> <rate_mhz> <pga>` | ustaw próbkowanie (w milihercach) i zakres |
-| `S <token> <mux> <mv> <pulse_ms> <slot_ms> <repeats> <wzor>` | zagraj rytm |
+| `S <token> <maska> <mv> <pulse_ms> <slot_ms> <repeats> <wzor>` | zagraj rytm we wszystkich pudełkach z maski (bit n = wyjście n multipleksera, 255 = pudełka 0–7); `mv` = 0 oznacza stukanie |
 | `Z <token>` | przerwij bodziec natychmiast |
 | `I <token>` | przedstaw się |
 | `P <token>` | ping |

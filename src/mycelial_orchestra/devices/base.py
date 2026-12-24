@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, field
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 
@@ -39,6 +40,32 @@ class Block:
     @property
     def times_s(self) -> np.ndarray:
         return self.t0_s + np.arange(self.n_samples) / self.sample_rate_hz
+
+    def tail(self, n_samples: int) -> Block:
+        """Ostatnie `n_samples` probek jako osobny blok."""
+        skip = max(0, self.n_samples - n_samples)
+        samples = self.samples[:, skip:]
+        return replace(
+            self,
+            samples=samples,
+            t0_s=self.t0_s + skip / self.sample_rate_hz,
+            dropped=int(np.isnan(samples).sum()),
+        )
+
+
+def concat_blocks(blocks: Sequence[Block]) -> Block:
+    """Sklej nastepujace po sobie bloki; warunki otoczenia bierzemy z ostatniego."""
+    if not blocks:
+        raise ValueError("nie ma czego sklejac")
+    last = blocks[-1]
+    return Block(
+        samples=np.hstack([b.samples for b in blocks]),
+        t0_s=blocks[0].t0_s,
+        sample_rate_hz=last.sample_rate_hz,
+        temperature_c=last.temperature_c,
+        humidity_pct=last.humidity_pct,
+        dropped=sum(b.dropped for b in blocks),
+    )
 
 
 @dataclass(slots=True)

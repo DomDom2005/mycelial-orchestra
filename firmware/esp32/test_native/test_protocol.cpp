@@ -49,7 +49,7 @@ void testParsing() {
   mo::Command cmd = mo::parseCommand("S t1 3 500 50 5000 3 x.x.x.x.");
   check(cmd.kind == mo::CommandKind::kStimulate, "S rozpoznane");
   check(cmd.valid, "S poprawne");
-  check(cmd.mux == 3, "mux");
+  check(cmd.mask == 3, "maska pudelek");
   check(cmd.amplitude_mv == 500, "amplituda");
   check(cmd.pulse_ms == 50, "dlugosc impulsu");
   check(cmd.slot_ms == 5000, "dlugosc pola");
@@ -74,17 +74,25 @@ void testParsing() {
 
 void testSafetyLimits() {
   // amplituda ponad 1,5 V
-  check(!mo::parseCommand("S t1 0 2000 50 5000 3 x.......").valid, "limit amplitudy");
+  check(!mo::parseCommand("S t1 1 2000 50 5000 3 x.......").valid, "limit amplitudy");
   // impuls dluzszy niz 200 ms
-  check(!mo::parseCommand("S t1 0 500 500 5000 3 x.......").valid, "limit dlugosci impulsu");
+  check(!mo::parseCommand("S t1 1 500 500 5000 3 x.......").valid, "limit dlugosci impulsu");
   // pole krotsze niz 200 ms
-  check(!mo::parseCommand("S t1 0 500 50 100 3 x.......").valid, "limit dlugosci pola");
+  check(!mo::parseCommand("S t1 1 500 50 100 3 x.......").valid, "limit dlugosci pola");
   // zbyt duzy udzial czasu z napieciem: 2*150 ms na 1000 ms = 30%
-  check(!mo::parseCommand("S t1 0 500 150 1000 3 x.......").valid, "limit udzialu czasu");
-  // kanal multipleksera poza zakresem
-  check(!mo::parseCommand("S t1 20 500 50 5000 3 x.......").valid, "limit kanalu mux");
+  check(!mo::parseCommand("S t1 1 500 150 1000 3 x.......").valid, "limit udzialu czasu");
+  // maska pudelek: pusta albo poza szesnastoma wyjsciami multipleksera
+  check(!mo::parseCommand("S t1 0 500 50 5000 3 x.......").valid, "pusta maska odrzucona");
+  check(!mo::parseCommand("S t1 65536 500 50 5000 3 x.......").valid, "limit maski");
+  check(mo::parseCommand("S t1 255 500 50 5000 3 xxxxxxxx").valid, "osiem pudelek naraz");
+  // osiem pudelek po 2*100 ms z zapasem nie miesci sie w polu 2 s
+  check(!mo::parseCommand("S t1 255 500 100 2000 3 x.......").valid, "za duzo pudelek w polu");
   // amplituda zero (cisza) jest dozwolona
-  check(mo::parseCommand("S t1 0 0 50 5000 3 ........").valid, "cisza dozwolona");
+  check(mo::parseCommand("S t1 1 0 50 5000 3 ........").valid, "cisza dozwolona");
+
+  check(mo::countBoxes(0xFF) == 8 && mo::countBoxes(0) == 0, "liczba pudelek");
+  check(mo::nextBox(0x05, 0) == 0 && mo::nextBox(0x05, 1) == 2, "kolejne pudelko");
+  check(mo::nextBox(0x05, 3) == -1, "koniec maski");
 
   check(mo::dutyPercent(50, 5000) == 2, "udzial czasu 2%");
   check(mo::dutyPercent(100, 1000) == 20, "udzial czasu 20%");
@@ -116,6 +124,10 @@ void testFormatting() {
   const size_t n = mo::formatSamples(buffer, sizeof(buffer), 42, 1234, values, 8);
   check(n > 0, "dlugosc linii");
   check(std::string(buffer) == "D 42 1234 1 -2 3 -4 5 -6 7 -8", "format probek");
+
+  const int32_t partial[2] = {5, mo::kNoReading};
+  mo::formatSamples(buffer, sizeof(buffer), 1, 2, partial, 2);
+  check(std::string(buffer) == "D 1 2 5 nan", "brak modulu to nan, a nie zero");
 
   mo::formatEnvironment(buffer, sizeof(buffer), 99, 21.5f, 60.25f);
   check(std::string(buffer) == "E 99 21500 60250", "format otoczenia");

@@ -120,6 +120,8 @@ class SimulatedMycelium(Device):
     realtime
         `False` (domyslnie) liczy czas wirtualnie, wiec doba pomiarow zajmuje
         sekundy. `True` czeka naprawde, do prob na zywo.
+    speed
+        Ile razy szybciej niz naprawde plynie czas przy `realtime=True`.
     response_strength
         Mnoznik sily reakcji zywej grzybni. `0.0` daje grzybnie, ktora nie
         reaguje na nic (scenariusz "etap 4 sie nie udal").
@@ -135,6 +137,7 @@ class SimulatedMycelium(Device):
         *,
         seed: int = 20270117,
         realtime: bool = False,
+        speed: float = 1.0,
         response_strength: float = 1.0,
         day_drift: float = 0.35,
         habituation_strength: float = 0.4,
@@ -143,7 +146,10 @@ class SimulatedMycelium(Device):
     ) -> None:
         super().__init__(config or default_config())
         self.rng = np.random.default_rng(seed)
+        if speed <= 0:
+            raise ValueError("speed musi byc dodatnie")
         self.realtime = realtime
+        self.speed = float(speed)
         self.response_strength = float(response_strength)
         self.day_drift = float(day_drift)
         self.habituation_strength = float(habituation_strength)
@@ -208,7 +214,7 @@ class SimulatedMycelium(Device):
 
         self.t_s = float(t0 + n_samples * dt)
         if self.realtime:
-            time.sleep(n_samples * dt)
+            time.sleep(n_samples * dt / self.speed)
         return Block(
             samples=out,
             t0_s=t0,

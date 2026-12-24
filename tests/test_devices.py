@@ -224,7 +224,7 @@ def test_esp32_wysyla_polecenie_bodzca(short_config: ExperimentConfig) -> None:
     stim_lines = [line for line in link.sent if line.startswith("S ")]
     assert len(stim_lines) == 1
     parts = stim_lines[0].split()
-    assert parts[2] == "0"  # kanal multipleksera pudelka live1
+    assert parts[2] == "1"  # maska: samo wyjscie 0 multipleksera, czyli live1
     assert parts[3] == str(int(short_config.stimulus.amplitude_v * 1000))
     assert parts[-1] == rhythm.as_string()
     assert event.channels == ("live1",)
@@ -264,3 +264,141 @@ def test_opis_urzadzenia_zawiera_rozdzielczosc() -> None:
     assert info["range_v"] == 0.256
     assert info["lsb_uv"] == pytest.approx(7.8125, rel=1e-3)
     assert info["simulated"] is False
+
+
+class _FirmwareFake(LoopbackLink):
+    """Uklad zachowujacy sie jak `main.cpp`: nadaje sam i gra jeden rytm naraz.
+
+    Najwazniejsze jest to, ze na drugie polecenie S w trakcie grania odpowiada
+    BUSY. Udawany uklad, ktory zawsze mowi OK, nie wykrylby takiego bledu.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.seq = 0
+        self.busy_until = -1
+        self.stimuli: list[list[str]] = []
+        self.missing: set[int] = set()
+        self.on_write = self._answer
+
+    def _answer(self, _link: LoopbackLink, line: str) -> None:
+        parts = line.split()
+        status = "OK"
+        if parts[0] == "S":
+            if self.seq < self.busy_until:
+                status = "BUSY"
+            else:
+                self.stimuli.append(parts)
+                self.busy_until = self.seq + int(parts[5]) * int(parts[6]) * len(parts[7]) // 1000
+        self.feed(f"R {parts[1]} {status}")
+
+    def read_line(self, timeout_s: float) -> str | None:
+        if self.incoming.empty():
+            values = ["nan" if i in self.missing else str(10 * i) for i in range(8)]
+            self.feed(f"D {self.seq} {self.seq * 1000} {' '.join(values)}")
+            self.seq += 1
+        return super().read_line(timeout_s)
+
+
+def test_esp32_gra_we_wszystkich_pudelkach_jednym_poleceniem() -> None:
+    """Pelna tura na ukladzie, ktory odrzuca drugi bodziec w trakcie pierwszego."""
+    from mycelial_orchestra.ai.selector import TurnPlan
+    from mycelial_orchestra.experiment import ExperimentRunner
+
+    link = _FirmwareFake()
+    cfg = default_config()
+    with ESP32Device(cfg, link, read_timeout_s=0.1) as device:
+        runner = ExperimentRunner(cfg, device)
+        for i in range(2):
+            rhythm = Rhythm.from_string("r", "x..x..x.")
+            runner.run_turn(TurnPlan(index=i, rhythm=rhythm, agent="human", kind="human"))
+    assert [s[2] for s in link.stimuli] == ["255", "255"]
+    assert all(o.dropped_samples == 0 for o in runner.outcomes)
+
+
+@pytest.mark.parametrize(
+    ("mode", "pattern", "amplitude"),
+    [("electrical", "x.......", "500"), ("tap", "x.......", "0")],
+)
+def test_esp32_rozroznia_impuls_i_stukanie(mode: str, pattern: str, amplitude: str) -> None:
+    from dataclasses import replace
+
+    link = _FirmwareFake()
+    cfg = default_config()
+    with ESP32Device(cfg, link, read_timeout_s=0.1) as device:
+        stimulus = replace(cfg.stimulus, mode=mode)
+        device.stimulate(Rhythm.from_string("r", pattern), stimulus)
+        # ani cisza, ani tryb "none" nie moga uruchomic niczego w ukladzie
+        device.stimulate(Rhythm.from_string("cisza", "........"), stimulus)
+        device.stimulate(Rhythm.from_string("r", pattern), replace(stimulus, mode="none"))
+    assert [s[3] for s in link.stimuli] == [amplitude]
+
+
+def test_esp32_luka_dluzsza_niz_blok_nie_przesuwa_zegara() -> None:
+    link = _FirmwareFake()
+    with ESP32Device(default_config(), link, read_timeout_s=0.1) as device:
+        first = device.read(2)
+        link.seq += 5  # piec probek przepadlo, a czytamy po dwie
+        blocks = [device.read(2) for _ in range(4)]
+    joined = np.hstack([b.samples[1] for b in [first, *blocks]])
+    assert np.isnan(joined).tolist() == [False] * 2 + [True] * 5 + [False] * 3
+
+
+def test_esp32_przezywa_smieci_i_restart_ukladu() -> None:
+    link = _FirmwareFake()
+    with ESP32Device(default_config(), link, read_timeout_s=0.1) as device:
+        device.read(5)
+        link.feed("\ufffd\ufffd rst:0x1 (POWERON_RESET)")
+        link.feed("# mycelial-orchestra esp32")
+        link.seq = 0
+        block = device.read(3)
+    assert np.isfinite(block.samples).all()
+    assert device.bad_lines == 1
+
+
+def test_brak_modulu_to_brak_danych_a_nie_zero() -> None:
+    link = _FirmwareFake()
+    link.missing = {2, 3}
+    with ESP32Device(default_config(), link, read_timeout_s=0.1) as device:
+        block = device.read(3)
+        assert device.self_test()["ok"] is False
+    assert np.isnan(block.samples[2:4]).all()
+    assert np.isfinite(block.samples[:2]).all()
+
+
+def test_kanal_czyta_wejscie_z_konfiguracji() -> None:
+    """Jedno pudelko podpiete do drugiego wejscia modulu 0x49 to czwarta liczba w linii."""
+    from dataclasses import replace
+
+    from mycelial_orchestra.config import ChannelConfig
+
+    channel = ChannelConfig(index=0, name="live1", group="live", adc_address=0x49, adc_mux=3)
+    cfg = replace(default_config(), channels=(channel,))
+    with ESP32Device(cfg, _FirmwareFake(), read_timeout_s=0.1) as device:
+        assert device.read(1).samples[0, 0] == pytest.approx(30e-6)
+
+
+def test_wifi_laczy_sie_ponownie_po_zerwaniu() -> None:
+    import socket
+    import threading
+
+    from mycelial_orchestra.devices.link import TcpLink
+
+    server = socket.create_server(("127.0.0.1", 0))
+
+    def serve() -> None:
+        for seq in (0, 7):  # po pierwszej linii zrywamy polaczenie
+            conn, _ = server.accept()
+            conn.sendall(f"D {seq} 0 1\n".encode())
+            conn.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    link = TcpLink("127.0.0.1", server.getsockname()[1], reconnect_s=5.0)
+    link.open()
+    lines = [link.read_line(1.0) for _ in range(3)]
+    link.close()
+    thread.join(timeout=5.0)
+    server.close()
+    assert lines == ["D 0 0 1", None, "D 7 0 1"]
+    assert link.reconnects == 1

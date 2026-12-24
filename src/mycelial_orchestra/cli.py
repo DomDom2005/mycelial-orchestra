@@ -5,6 +5,7 @@ Polecenia:
 * ``myco selftest``   - sprawdza, czy wszystko dziala (bez sprzetu)
 * ``myco demo``       - caly eksperyment na symulatorze: dane, raport, muzyka
 * ``myco listen``     - etap 2: nasluch bez bodzcow
+* ``myco play``       - jam session: ty podajesz rytm, grzybnia odpowiada na zywo
 * ``myco run``        - etap 4-6: tury z rytmem, AI i kontrolami
 * ``myco analyze``    - analiza zapisanej sesji
 * ``myco report``     - raport z czterema kryteriami sukcesu
@@ -19,6 +20,7 @@ Kazde polecenie dziala z ``--simulate`` bez jakiegokolwiek sprzetu.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import sys
 from dataclasses import replace
@@ -34,6 +36,15 @@ from .devices.base import Device
 from .devices.esp32 import ESP32Device
 from .devices.simulator import SimulatedMycelium
 from .experiment import ExperimentRunner, iter_turn_plans
+from .live import (
+    KeyboardInput,
+    LivePlayer,
+    MidiOutput,
+    ScriptedInput,
+    SoundOutput,
+    SpeakerOutput,
+    WavOutput,
+)
 from .recording import SessionWriter, list_sessions, load_session
 from .rhythms import library
 from .stats import required_turns
@@ -76,12 +87,35 @@ def _device(args: argparse.Namespace, cfg: ExperimentConfig) -> Device:
         return SimulatedMycelium(
             cfg,
             seed=getattr(args, "seed", 20270117),
-            realtime=getattr(args, "realtime", False),
+            realtime=_wants_realtime(args),
+            speed=getattr(args, "speed", 1.0),
             response_strength=getattr(args, "response_strength", 1.0),
         )
     if getattr(args, "host", None):
         return ESP32Device.over_tcp(cfg, args.host, args.tcp_port)
     return ESP32Device.over_serial(cfg, args.port, args.baudrate)
+
+
+def _wants_realtime(args: argparse.Namespace) -> bool:
+    """Symulator musi czekac naprawde, gdy ktos slucha albo gra z klawiatury."""
+    if getattr(args, "realtime", False) or getattr(args, "sound", "none") != "none":
+        return True
+    return args.command == "play" and not args.rhythms
+
+
+def _player(args: argparse.Namespace, cfg: ExperimentConfig) -> LivePlayer | None:
+    """Dzwiek na zywo wedlug `--sound` i `--record`; None, gdy nikt nie slucha."""
+    outputs: list[SoundOutput] = []
+    if args.sound == "speaker":  # pragma: no cover - wymaga karty dzwiekowej
+        outputs.append(SpeakerOutput(cfg.sonify))
+    elif args.sound == "midi":  # pragma: no cover - wymaga portu MIDI
+        outputs.append(MidiOutput(cfg.sonify, args.midi_port))
+    if args.record:
+        outputs.append(WavOutput(cfg.sonify, args.record))
+    if not outputs and args.command != "play":
+        return None
+    simulated = not (args.port or args.host)
+    return LivePlayer(cfg, outputs, speed=args.speed if simulated else 1.0)
 
 
 def _print(data: Any, as_json: bool) -> None:
@@ -219,8 +253,9 @@ def cmd_listen(args: argparse.Namespace) -> int:
     with (
         device,
         SessionWriter(out, cfg, device=device.describe(), compress=args.compress) as writer,
+        _player(args, cfg) or contextlib.nullcontext() as player,
     ):
-        runner = ExperimentRunner(cfg, device, writer, progress=_progress)
+        runner = ExperimentRunner(cfg, device, writer, progress=_progress, player=player)
         written = runner.listen_only(args.hours * 3600.0)
         writer.note(f"nasluch bez bodzcow, {args.hours} h")
     print(f"Zapisano {written} probek do {out}")
@@ -242,9 +277,42 @@ def cmd_run(args: argparse.Namespace) -> int:
     with (
         device,
         SessionWriter(out, cfg, device=device.describe(), compress=args.compress) as writer,
+        _player(args, cfg) or contextlib.nullcontext() as player,
     ):
-        runner = ExperimentRunner(cfg, device, writer, selector, progress=_progress)
+        runner = ExperimentRunner(cfg, device, writer, selector, progress=_progress, player=player)
         runner.run_days(args.turns, args.days, gap_s=args.gap_hours * 3600.0)
+        summary = runner.summary()
+        writer.meta["runner_summary"] = summary
+    _print(summary, args.json)
+    print(f"Sesja zapisana w {out}")
+    return 0
+
+
+def cmd_play(args: argparse.Namespace) -> int:
+    """Jam session: rytm podaje czlowiek (albo AI na zyczenie), grzybnia odpowiada."""
+    cfg = _config(args)
+    device = _device(args, cfg)
+    slots = cfg.stimulus.slots
+    selector = RhythmSelector(library(size=args.library, seed=args.seed, slots=slots), cfg.ai)
+    source: ScriptedInput | KeyboardInput
+    if args.rhythms:
+        entries = args.rhythms.split(",")
+        source = ScriptedInput(entries, selector, slots=slots)
+        args.turns = min(args.turns or len(entries), len(entries))
+    else:
+        source = KeyboardInput(selector, slots=slots)
+        print(
+            f"Tura trwa {cfg.turn.total_s / 60:.0f} min: cisza, rytm, sluchanie, przerwa. "
+            "Rytm podajesz w fazie ciszy, Ctrl+C konczy po biezacej turze."
+        )
+    out = Path(args.out)
+    with (
+        device,
+        SessionWriter(out, cfg, device=device.describe(), compress=args.compress) as writer,
+        _player(args, cfg) or contextlib.nullcontext() as player,
+    ):
+        runner = ExperimentRunner(cfg, device, writer, selector, progress=_progress, player=player)
+        runner.play(source, max_turns=args.turns)
         summary = runner.summary()
         writer.meta["runner_summary"] = summary
     _print(summary, args.json)
@@ -405,6 +473,22 @@ def build_parser() -> argparse.ArgumentParser:
         )
         p.add_argument("--seed", type=int, default=20270117)
 
+    def add_sound_options(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--sound",
+            choices=["none", "speaker", "midi"],
+            default="none",
+            help="dzwiek na zywo: glosnik albo port MIDI",
+        )
+        p.add_argument("--midi-port", help="nazwa portu MIDI (domyslnie pierwszy)")
+        p.add_argument("--record", help="zapisz dzwiek na zywo do pliku WAV")
+        p.add_argument(
+            "--speed",
+            type=float,
+            default=1.0,
+            help="ile razy szybciej plynie czas symulatora, np. 60 (tura w 20 s)",
+        )
+
     def add_config_options(p: argparse.ArgumentParser) -> None:
         p.add_argument("--config", help="plik konfiguracyjny TOML")
         p.add_argument("--metric", choices=list(analysis.METRICS))
@@ -444,6 +528,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("listen", help="etap 2: nasluch bez bodzcow")
     add_config_options(p)
     add_device_options(p)
+    add_sound_options(p)
     p.add_argument("--hours", type=float, default=48.0)
     p.add_argument("--out", default="data/nasluch")
     p.add_argument("--compress", action="store_true")
@@ -452,6 +537,7 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("run", help="etapy 4-6: tury z rytmem i AI")
     add_config_options(p)
     add_device_options(p)
+    add_sound_options(p)
     p.add_argument("--turns", type=int, default=36, help="tury na dzien")
     p.add_argument("--days", type=int, default=1)
     p.add_argument("--gap-hours", type=float, default=0.0, help="przerwa miedzy dniami")
@@ -461,6 +547,20 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default="data/sesja")
     p.add_argument("--compress", action="store_true")
     p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("play", help="jam session: ty grasz rytm, grzybnia odpowiada")
+    add_config_options(p)
+    add_device_options(p)
+    add_sound_options(p)
+    p.add_argument("--turns", type=int, help="ile tur (domyslnie az napiszesz `koniec`)")
+    p.add_argument(
+        "--rhythms",
+        help="rytmy z listy zamiast z klawiatury, np. x..x..x.,ai,cisza",
+    )
+    p.add_argument("--library", type=int, default=16, help="z ilu rytmow wybiera AI")
+    p.add_argument("--out", default="data/jam")
+    p.add_argument("--compress", action="store_true")
+    p.set_defaults(func=cmd_play)
 
     p = sub.add_parser("analyze", help="analiza zapisanej sesji")
     p.add_argument("session")

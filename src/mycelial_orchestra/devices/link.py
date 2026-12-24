@@ -6,8 +6,9 @@ Ten sam opis jest zaimplementowany w `firmware/esp32/src/main.cpp`.
 Od ukladu do komputera::
 
     D <seq> <t_ms> <uv0> <uv1> ... <uvN>   probka: napiecia w mikrowoltach
+                                           (`nan` = kanal nie odpowiedzial)
     E <t_ms> <mdeg_c> <mpct_rh>            temperatura (m°C) i wilgotnosc (m%)
-    S <t_ms> <mux> <mv> <pattern>          potwierdzenie zagranego rytmu
+    S <t_ms> <maska> <mv> <pattern>         potwierdzenie zagranego rytmu
     L <t_ms> <poziom> <tekst>              komunikat diagnostyczny
     R <token> <status>                     odpowiedz na polecenie
     # <tekst>                              komentarz, pomijany
@@ -15,10 +16,14 @@ Od ukladu do komputera::
 Od komputera do ukladu::
 
     C <token> <rate_mhz> <pga_code>        ustaw probkowanie i zakres
-    S <token> <mux> <mv> <pulse_ms> <slot_ms> <repeats> <pattern>
+    S <token> <maska> <mv> <pulse_ms> <slot_ms> <repeats> <pattern>
     Z <token>                              natychmiast przerwij bodziec
     I <token>                              przedstaw sie
     P <token>                              ping
+
+Maska wskazuje pudelka: bit n to wyjscie n multipleksera, wiec 255 = pudelka
+0-7. Jedno polecenie gra ten sam rytm we wszystkich wskazanych pudelkach.
+Amplituda 0 oznacza stukanie silniczkiem zamiast impulsow elektrycznych.
 
 Napiecia ida jako liczby calkowite w mikrowoltach, zeby uniknac bledow
 parsowania liczb zmiennoprzecinkowych po obu stronach.
@@ -29,11 +34,12 @@ from __future__ import annotations
 import queue
 import socket
 import threading
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
 
-PROTOCOL_VERSION = 1
+PROTOCOL_VERSION = 2
 
 
 class ProtocolError(ValueError):
@@ -44,7 +50,7 @@ class ProtocolError(ValueError):
 class SampleMessage:
     seq: int
     t_ms: int
-    microvolts: tuple[int, ...]
+    microvolts: tuple[float, ...]
 
     @property
     def volts(self) -> tuple[float, ...]:
@@ -61,7 +67,7 @@ class EnvMessage:
 @dataclass(frozen=True, slots=True)
 class StimulusAck:
     t_ms: int
-    mux: int
+    mask: int
     amplitude_mv: int
     pattern: str
 
@@ -95,7 +101,7 @@ def parse_line(line: str) -> Message | None:
                 raise ProtocolError(f"za krotka linia danych: {line!r}")
             seq = int(parts[1])
             t_ms = int(parts[2])
-            uv = tuple(int(p) for p in parts[3:])
+            uv = tuple(float("nan") if p == "nan" else int(p) for p in parts[3:])
             return SampleMessage(seq=seq, t_ms=t_ms, microvolts=uv)
         if tag == "E":
             if len(parts) != 4:
@@ -109,7 +115,10 @@ def parse_line(line: str) -> Message | None:
             if len(parts) != 5:
                 raise ProtocolError(f"zla linia potwierdzenia bodzca: {line!r}")
             return StimulusAck(
-                t_ms=int(parts[1]), mux=int(parts[2]), amplitude_mv=int(parts[3]), pattern=parts[4]
+                t_ms=int(parts[1]),
+                mask=int(parts[2]),
+                amplitude_mv=int(parts[3]),
+                pattern=parts[4],
             )
         if tag == "L":
             if len(parts) < 3:
@@ -136,7 +145,7 @@ def format_configure(token: str, rate_hz: float, pga_code: int) -> str:
 
 def format_stimulus(
     token: str,
-    mux: int,
+    mask: int,
     amplitude_mv: int,
     pulse_ms: int,
     slot_ms: int,
@@ -145,11 +154,13 @@ def format_stimulus(
 ) -> str:
     if any(ch not in "x." for ch in pattern) or not pattern:
         raise ProtocolError("wzor rytmu moze zawierac tylko znaki 'x' i '.'")
+    if not 1 <= mask <= 0xFFFF:
+        raise ProtocolError("maska musi wskazywac co najmniej jedno pudelko (bity 0..15)")
     if amplitude_mv < 0:
         raise ProtocolError("amplituda nie moze byc ujemna")
     if repeats < 1:
         raise ProtocolError("repeats musi byc co najmniej 1")
-    return f"S {token} {mux} {amplitude_mv} {pulse_ms} {slot_ms} {repeats} {pattern}"
+    return f"S {token} {mask} {amplitude_mv} {pulse_ms} {slot_ms} {repeats} {pattern}"
 
 
 def format_stop(token: str) -> str:
@@ -220,11 +231,19 @@ class SerialLink(Link):
 
 
 class TcpLink(Link):
-    """ESP32 przez Wi-Fi: zwykle gniazdo TCP, linie tekstowe."""
+    """ESP32 przez Wi-Fi: zwykle gniazdo TCP, linie tekstowe.
 
-    def __init__(self, host: str, port: int = 3333) -> None:
+    Zapis trwa dniami, a Wi-Fi czasem znika. Po zerwaniu polaczenia (albo po
+    ciszy dluzszej niz czas oczekiwania) lacze samo laczy sie ponownie przez
+    najwyzej `reconnect_s` sekund. Probki z przerwy przepadaja, ale widac je
+    jako luke w numeracji, wiec w zapisie sa brakiem danych.
+    """
+
+    def __init__(self, host: str, port: int = 3333, *, reconnect_s: float = 300.0) -> None:
         self.host = host
         self.port = port
+        self.reconnect_s = reconnect_s
+        self.reconnects = 0
         self._sock: socket.socket | None = None
         self._buffer = b""
 
@@ -236,10 +255,33 @@ class TcpLink(Link):
             self._sock.close()
             self._sock = None
 
+    def _reconnect(self) -> None:
+        self.close()
+        self._buffer = b""
+        deadline = time.monotonic() + self.reconnect_s
+        while True:
+            try:
+                self.open()
+            except OSError as exc:
+                if time.monotonic() >= deadline:
+                    raise ConnectionError(
+                        f"stracono polaczenie z {self.host}:{self.port} "
+                        f"i nie wrocilo przez {self.reconnect_s:.0f} s"
+                    ) from exc
+                time.sleep(min(2.0, self.reconnect_s))
+            else:
+                self.reconnects += 1
+                return
+
     def write_line(self, line: str) -> None:
         if self._sock is None:
             raise RuntimeError("gniazdo nie jest otwarte")
-        self._sock.sendall((line + "\n").encode("ascii"))
+        data = (line + "\n").encode("ascii")
+        try:
+            self._sock.sendall(data)
+        except OSError:
+            self._reconnect()
+            self._sock.sendall(data)
 
     def read_line(self, timeout_s: float) -> str | None:
         if self._sock is None:
@@ -248,9 +290,10 @@ class TcpLink(Link):
         while b"\n" not in self._buffer:
             try:
                 chunk = self._sock.recv(4096)
-            except TimeoutError:
-                return None
+            except OSError:  # takze TimeoutError: uklad nadaje co sekunde, wiec cisza = zerwane
+                chunk = b""
             if not chunk:
+                self._reconnect()
                 return None
             self._buffer += chunk
         line, _, rest = self._buffer.partition(b"\n")

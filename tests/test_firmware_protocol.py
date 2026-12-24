@@ -88,7 +88,7 @@ def test_firmware_przyjmuje_polecenia_z_pythona(firmware_binary: Path) -> None:
         lines.append(
             format_stimulus(
                 f"s{i}",
-                mux=i,
+                mask=1 << i,
                 amplitude_mv=int(stim.amplitude_v * 1000),
                 pulse_ms=int(stim.pulse_ms),
                 slot_ms=int(stim.slot_s * 1000),
@@ -106,11 +106,12 @@ def test_firmware_przyjmuje_polecenia_z_pythona(firmware_binary: Path) -> None:
 def test_firmware_odrzuca_bodziec_ponad_limit(firmware_binary: Path) -> None:
     """Te wartosci sa niemozliwe do wyslania przez Pythona, ale uklad i tak je blokuje."""
     lines = [
-        "S t1 0 2000 50 5000 3 x.......",  # 2 V
-        "S t2 0 500 400 5000 3 x.......",  # impuls 400 ms
-        "S t3 0 500 50 100 3 x.......",  # pole 100 ms
-        "S t4 0 500 150 1000 3 x.......",  # 30% czasu z napieciem
-        "S t5 99 500 50 5000 3 x.......",  # kanal mux poza zakresem
+        "S t1 1 2000 50 5000 3 x.......",  # 2 V
+        "S t2 1 500 400 5000 3 x.......",  # impuls 400 ms
+        "S t3 1 500 50 100 3 x.......",  # pole 100 ms
+        "S t4 1 500 150 1000 3 x.......",  # 30% czasu z napieciem
+        "S t5 0 500 50 5000 3 x.......",  # pusta maska pudelek
+        "S t6 255 500 100 2000 3 x.......",  # osiem pudelek nie miesci sie w polu
     ]
     parsed = _parse(firmware_binary, lines)
     errors = [error for _, valid, error in parsed if not valid]
@@ -119,11 +120,12 @@ def test_firmware_odrzuca_bodziec_ponad_limit(firmware_binary: Path) -> None:
     assert "PULSE_OUT_OF_RANGE" in errors[1]
     assert "SLOT_TOO_SHORT" in errors[2]
     assert "DUTY_TOO_HIGH" in errors[3]
-    assert "MUX_OUT_OF_RANGE" in errors[4]
+    assert "MASK_OUT_OF_RANGE" in errors[4]
+    assert "TOO_MANY_BOXES" in errors[5]
 
 
 def test_firmware_odrzuca_smieci(firmware_binary: Path) -> None:
-    parsed = _parse(firmware_binary, ["Q t1 2 3", "S t1", "C t1 abc 5", "S t1 0 500 50 5000 3 ?"])
+    parsed = _parse(firmware_binary, ["Q t1 2 3", "S t1", "C t1 abc 5", "S t1 1 500 50 5000 3 ?"])
     assert all(not valid for _, valid, _ in parsed)
 
 

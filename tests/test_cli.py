@@ -19,6 +19,7 @@ def test_pomoc_wymienia_wszystkie_polecenia() -> None:
         "selftest",
         "demo",
         "listen",
+        "play",
         "run",
         "analyze",
         "report",

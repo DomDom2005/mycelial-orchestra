@@ -70,7 +70,8 @@ struct StimulusState {
   int repeats = 0;
   int slot_index = 0;
   int repeat_index = 0;
-  int mux = 0;
+  int32_t mask = 0;
+  int box = -1;  // pudelko, ktore czeka na impuls w tym polu; -1 = pole skonczone
   int amplitude_mv = 0;
   int pulse_ms = 0;
   uint32_t slot_ms = 0;
@@ -285,19 +286,37 @@ void startStimulus(const mo::Command& cmd) {
   g_stim.repeats = cmd.repeats;
   g_stim.slot_index = 0;
   g_stim.repeat_index = 0;
-  g_stim.mux = cmd.mux;
+  g_stim.mask = cmd.mask;
+  g_stim.box = -1;
   g_stim.amplitude_mv = cmd.amplitude_mv;
   g_stim.pulse_ms = cmd.pulse_ms;
   g_stim.slot_ms = static_cast<uint32_t>(cmd.slot_ms);
   g_stim.started_ms = millis();
   g_stim.next_slot_ms = millis();
-  selectMux(cmd.mux);
   digitalWrite(kPinLed, HIGH);
 }
 
-// Odtwarzanie rytmu bez blokowania petli: jedno pole na wywolanie.
+// Odtwarzanie rytmu bez blokowania petli: jeden impuls na wywolanie. Wszystkie
+// pudelka z maski dostaja ten sam rytm, jedno po drugim w obrebie pola.
 void serviceStimulus() {
   if (!g_stim.active) {
+    return;
+  }
+  if (g_stim.box >= 0) {
+    selectMux(g_stim.box);
+    muxEnable(true);
+    biphasicPulse(g_stim.amplitude_mv, g_stim.pulse_ms);
+    muxEnable(false);
+    g_stim.box = mo::nextBox(g_stim.mask, g_stim.box + 1);
+    return;
+  }
+  if (g_stim.repeat_index >= g_stim.repeats) {
+    char ack[80];
+    std::snprintf(ack, sizeof(ack), "S %lu %d %d %s",
+                  static_cast<unsigned long>(millis()), static_cast<int>(g_stim.mask),
+                  g_stim.amplitude_mv, g_stim.pattern);
+    emit(ack);
+    stopStimulus("finished");
     return;
   }
   const uint32_t now = millis();
@@ -306,10 +325,9 @@ void serviceStimulus() {
   }
   const char slot = g_stim.pattern[g_stim.slot_index];
   if (slot == 'x' && g_stim.amplitude_mv > 0) {
-    muxEnable(true);
-    biphasicPulse(g_stim.amplitude_mv, g_stim.pulse_ms);
-    muxEnable(false);
+    g_stim.box = mo::nextBox(g_stim.mask, 0);
   } else if (slot == 'x') {
+    // amplituda 0 = stukanie: jeden silniczek, wspolny dla wszystkich pudelek
     tapPulse(g_stim.pulse_ms);
   }
   g_stim.next_slot_ms = now + g_stim.slot_ms;
@@ -317,14 +335,6 @@ void serviceStimulus() {
   if (g_stim.slot_index >= g_stim.slots) {
     g_stim.slot_index = 0;
     ++g_stim.repeat_index;
-    if (g_stim.repeat_index >= g_stim.repeats) {
-      char ack[80];
-      std::snprintf(ack, sizeof(ack), "S %lu %d %d %s",
-                    static_cast<unsigned long>(millis()), g_stim.mux,
-                    g_stim.amplitude_mv, g_stim.pattern);
-      emit(ack);
-      stopStimulus("finished");
-    }
   }
 }
 
@@ -397,8 +407,13 @@ void serviceInput() {
     feed(Serial.read());
   }
 #if MO_USE_WIFI
-  if (!g_client || !g_client.connected()) {
-    g_client = g_server.available();
+  // Nowe polaczenie zastepuje stare: po zerwaniu Wi-Fi uklad moze jeszcze
+  // dlugo uwazac martwe gniazdo za zywe.
+  if (g_server.hasClient()) {
+    if (g_client) {
+      g_client.stop();
+    }
+    g_client = g_server.accept();
   }
   while (g_client && g_client.available() > 0) {
     feed(g_client.read());
@@ -411,7 +426,7 @@ void sendSamples() {
   int failures = 0;
   for (int ch = 0; ch < mo::kMaxChannels; ++ch) {
     if (!readChannelMicrovolts(ch, &microvolts[ch])) {
-      microvolts[ch] = 0;
+      microvolts[ch] = mo::kNoReading;
       ++failures;
     }
   }

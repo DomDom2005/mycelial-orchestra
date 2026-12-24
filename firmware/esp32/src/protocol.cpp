@@ -64,6 +64,23 @@ int dutyPercent(int pulse_ms, int slot_ms) {
   return static_cast<int>((on_ms * 100L) / slot_ms);
 }
 
+int countBoxes(int32_t mask) {
+  int count = 0;
+  for (int box = nextBox(mask, 0); box >= 0; box = nextBox(mask, box + 1)) {
+    ++count;
+  }
+  return count;
+}
+
+int nextBox(int32_t mask, int from) {
+  for (int box = from < 0 ? 0 : from; box < 16; ++box) {
+    if ((mask & (1 << box)) != 0) {
+      return box;
+    }
+  }
+  return -1;
+}
+
 bool checkStimulusLimits(const Command& cmd, char* error, size_t error_len) {
   if (cmd.amplitude_mv < 0 || cmd.amplitude_mv > kMaxAmplitudeMv) {
     setError(error, error_len, "AMPLITUDE_OUT_OF_RANGE");
@@ -85,12 +102,18 @@ bool checkStimulusLimits(const Command& cmd, char* error, size_t error_len) {
     setError(error, error_len, "PATTERN_LENGTH");
     return false;
   }
-  if (cmd.mux < 0 || cmd.mux >= 16) {
-    setError(error, error_len, "MUX_OUT_OF_RANGE");
+  if (cmd.mask < 1 || cmd.mask > 0xFFFF) {
+    setError(error, error_len, "MASK_OUT_OF_RANGE");
     return false;
   }
   if (dutyPercent(cmd.pulse_ms, cmd.slot_ms) > kMaxDutyPercent) {
     setError(error, error_len, "DUTY_TOO_HIGH");
+    return false;
+  }
+  // Pudelka dostaja impuls po kolei, wiec wszystkie musza zmiescic sie w jednym
+  // polu, i to z zapasem na pomiary robione pomiedzy nimi.
+  if (2L * countBoxes(cmd.mask) * 2L * cmd.pulse_ms > cmd.slot_ms) {
+    setError(error, error_len, "TOO_MANY_BOXES");
     return false;
   }
   setError(error, error_len, "OK");
@@ -149,7 +172,7 @@ Command parseCommand(const char* line) {
         setError(cmd.error, sizeof(cmd.error), "BAD_ARGC");
         return cmd;
       }
-      const bool numbers_ok = parseInt(words[2], &cmd.mux) &&
+      const bool numbers_ok = parseInt(words[2], &cmd.mask) &&
                               parseInt(words[3], &cmd.amplitude_mv) &&
                               parseInt(words[4], &cmd.pulse_ms) &&
                               parseInt(words[5], &cmd.slot_ms) &&
@@ -229,8 +252,10 @@ size_t formatSamples(char* out, size_t out_len, uint32_t seq, uint32_t t_ms,
   }
   size_t pos = static_cast<size_t>(written);
   for (int i = 0; i < n_channels && pos < out_len; ++i) {
-    written = std::snprintf(out + pos, out_len - pos, " %ld",
-                            static_cast<long>(microvolts[i]));
+    written = microvolts[i] == kNoReading
+                  ? std::snprintf(out + pos, out_len - pos, " nan")
+                  : std::snprintf(out + pos, out_len - pos, " %ld",
+                                  static_cast<long>(microvolts[i]));
     if (written < 0) {
       break;
     }

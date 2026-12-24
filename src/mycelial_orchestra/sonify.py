@@ -259,7 +259,8 @@ def render_wav(
             continue
         length = min(length, total - start)
         t = np.arange(length) / sr
-        freq = n.frequency_hz
+        # kanal 9 to w MIDI perkusja: numer nuty nie jest tam wysokoscia
+        freq = 880.0 if n.channel == 9 else n.frequency_hz
         wave_ = (
             np.sin(2 * np.pi * freq * t)
             + 0.35 * np.sin(2 * np.pi * 2 * freq * t)
@@ -318,16 +319,17 @@ def live_frame(
         return {"midi_note": float(cfg.root_midi), "velocity": 0.0, "brightness": 0.0}
     y = recent[np.isfinite(recent)]
     pool = scale_notes(cfg.scale, cfg.root_midi)
-    level = float(np.mean(y[-max(1, int(sample_rate_hz * 10)) :]))
-    spread = float(np.std(y)) or 1e-9
-    frac = float(np.clip(0.5 + level / (4 * spread), 0.0, 1.0))
-    note = pool[int(round(frac * (len(pool) - 1)))]
-    activity = float(np.mean(np.abs(np.diff(y)))) if y.size > 1 else 0.0
-    velocity = float(np.clip(30 + 500 * activity / (spread + 1e-9), 0, 127))
+    # Wychylenie liczymy wzgledem mediany i MAD, bo napiecie igiel ma staly
+    # przesuw o wiele wiekszy niz sam sygnal grzybni.
+    median = float(np.median(y))
+    sigma = float(1.4826 * np.median(np.abs(y - median))) or float(np.std(y)) or 1e-9
+    level = float(np.mean(y[-max(1, int(sample_rate_hz * 10)) :])) - median
+    z = level / sigma
+    frac = float(np.clip(0.5 + z / 8.0, 0.0, 1.0))
     return {
-        "midi_note": float(note),
-        "velocity": velocity,
-        "brightness": float(np.clip(activity / (spread + 1e-9), 0.0, 1.0)),
+        "midi_note": float(pool[int(round(frac * (len(pool) - 1)))]),
+        "velocity": float(np.clip(30.0 + 15.0 * abs(z), 0, 110)),
+        "brightness": float(np.clip(abs(z) / 4.0, 0.0, 1.0)),
         "level_mv": level * 1000.0,
     }
 

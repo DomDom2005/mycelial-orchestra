@@ -1,0 +1,47 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mycelial-orchestra"
+version = "0.1.0"
+description = "Jam session z grzybem: akwizycja, analiza, sonifikacja i AI dla grzybni boczniaka"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "mido>=1.3",
+    "segno>=1.6",
+]
+
+[project.optional-dependencies]
+serial = ["pyserial>=3.5"]
+live = ["sounddevice>=0.4"]
+midi = ["python-rtmidi>=1.5"]
+plots = ["matplotlib>=3.8"]
+dev = ["pytest>=8", "ruff>=0.6", "pyserial>=3.5"]
+
+[project.scripts]
+myco = "mycelial_orchestra.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+mycelial_orchestra = ["web/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["error::RuntimeWarning"]
+markers = [
+    "slow: testy, ktore symuluja wiele tur (kilkadziesiat sekund)",
+]
+
+[tool.ruff]
+line-length = 100
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]

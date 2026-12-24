@@ -1,0 +1,20 @@
+# Pierwszy uklad: jeden modul ADS1115, jedno pudelko z grzybnia i jeden opornik.
+# Opornik 100 kOhm mierzymy caly czas obok grzybni. Jezeli skok widac na obu
+# kanalach naraz, to zagrala elektronika, a nie grzyb.
+name = "koszyk1"
+
+[[channels]]
+index = 0
+name = "live1"
+group = "live"
+adc_address = 0x48
+adc_mux = 0          # wejscia A0 i A1
+mux_channel = 0
+
+[[channels]]
+index = 1
+name = "opornik"
+group = "resistor"
+adc_address = 0x48
+adc_mux = 3          # wejscia A2 i A3
+mux_channel = 1

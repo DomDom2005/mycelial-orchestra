@@ -1,9 +1,521 @@
-# Mycelial Orchestra — jam session z grzybem
+# Mycelial Orchestra — a jam session with a fungus
 
-Oprogramowanie do eksperymentu, w którym człowiek gra rytm do grzybni boczniaka,
-jej sygnał napięciowy zamienia się w muzykę, a AI uczy się reakcji tej
-konkretnej próbki i dobiera kolejne rytmy. Obok żywej grzybni mierzymy zabitą
-grzybnię i samo podłoże, żeby dało się odróżnić reakcję grzyba od reakcji
-elektroniki.
+**English** · [Polski](README.pl.md)
 
-Kod jest w przygotowaniu — patrz otwarty pull request.
+Software for an experiment in which a person plays a rhythm to living oyster
+mushroom mycelium, its voltage signal is turned into music, and an AI learns how
+this particular sample responds and picks the next rhythms. Killed mycelium and
+bare substrate are measured next to the living samples, so that a response from
+the fungus can be told apart from a response of the electronics.
+
+**Everything runs without hardware.** A mycelium simulator takes you through the
+whole experiment, the analysis, the statistics and the music on a laptop:
+
+```bash
+pip install -e ".[dev]"
+myco selftest                 # checks the whole chain in a few seconds
+myco panel --simulate         # live panel in the browser, one turn in 20 s
+myco demo --out out/demo      # 2 days of 12 turns: report + MIDI + WAV
+```
+
+![Live panel: glowing mycelium, voltage charts and a pad for tapping a rhythm](docs/images/panel.jpg)
+
+The program's messages, the reports and the files in `docs/` are in Polish.
+
+## Contents
+
+- [What it does](#what-it-does)
+- [Quick start](#quick-start)
+- [Commands](#commands)
+- [Live panel](#live-panel)
+- [Playing from the keyboard](#playing-from-the-keyboard)
+- [Experiment guard](#experiment-guard)
+- [Fungal ear](#fungal-ear)
+- [What one turn looks like](#what-one-turn-looks-like)
+- [How the response is measured](#how-the-response-is-measured)
+- [How the AI works](#how-the-ai-works)
+- [What the report shows](#what-the-report-shows)
+- [Hardware and firmware](#hardware-and-firmware)
+- [Electrical safety](#electrical-safety)
+- [Biological safety](#biological-safety)
+- [Assumptions and what this code does not know](#assumptions-and-what-this-code-does-not-know)
+- [Repository layout](#repository-layout)
+- [Development](#development)
+
+## What it does
+
+| Part | Module | Description |
+|------|--------|-------------|
+| Acquisition | `devices/` | ESP32 + 4× ADS1115 over USB or Wi-Fi, or the simulator |
+| Recording | `recording.py` | session folder: signal in CSV, turns and events in JSONL, metadata in JSON |
+| Analysis | `analysis.py` | drift removal, spike detection, response per turn |
+| Statistics | `stats.py` | permutation tests, Cliff's delta, bootstrap, BH correction |
+| Memory test | `drift.py` | compares the first day with the last |
+| Live playing | `live.py` | rhythm from the keyboard, speaker, MIDI and recording during turns |
+| Live panel | `panel.py`, `web/` | charts, glowing mycelium and rhythm input in the browser, also on a phone |
+| Guard | `guard.py`, `notify.py` | detects faults during a recording and notifies your phone |
+| Fungal ear | `ear.py` | guesses the rhythm from the response alone, living mycelium against controls |
+| Sonification | `sonify.py` | signal → MIDI and WAV, no external synthesizer |
+| AI | `ai/` | Bayesian regression on rhythm features, Thompson or UCB |
+| Experiment | `experiment.py` | turn loop, safety, learning on the fly |
+| Report | `report.py` | four success criteria computed from the data |
+| Command line | `cli.py` | `myco` |
+
+## Quick start
+
+```bash
+git clone https://github.com/DomDom2005/mycelial-orchestra
+cd mycelial-orchestra
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -e ".[dev]"
+```
+
+Without hardware:
+
+```bash
+myco demo --out out/demo --turns 24 --days 2    # full run, about 25 s
+cat out/demo/raport.md                          # report with the criteria
+```
+
+With hardware (after flashing the firmware, see [docs/hardware.md](docs/hardware.md)):
+
+```bash
+myco doctor --port COM3                              # does the board respond
+myco notify                                          # once: alerts on your phone
+myco listen --port COM3 --hours 48 --out data/nasluch   # stage 2: listening only
+myco panel --port COM3 --out data/jam                # play in the browser
+myco run --port COM3 --turns 36 --days 3 --out data/sesja   # stages 4-6
+myco report data/sesja --print
+myco sonify data/sesja --out out/koncert
+```
+
+On Windows the port looks like `COM3`, on Linux like `/dev/ttyUSB0`. Over Wi-Fi,
+use `--host 192.168.1.42` instead of `--port`.
+
+## Commands
+
+| Command | Purpose |
+|---------|---------|
+| `myco selftest` | checks the whole chain without hardware (CI runs the same) |
+| `myco demo` | the whole experiment on the simulator: data, report, MIDI, WAV |
+| `myco doctor` | whether the board responds, its noise and resolution |
+| `myco listen` | stage 2: recording without stimuli for a given number of hours |
+| `myco panel` | jam session in the browser, with rhythms from a computer or a phone |
+| `myco play` | jam session in the terminal, with a rhythm from the keyboard |
+| `myco run` | stages 4–6: turns with a rhythm, AI alternating with random choice |
+| `myco ear` | fungal ear: can the rhythm be guessed from the response |
+| `myco notify` | sets up guard notifications on your phone |
+| `myco analyze` | analysis of a saved session, group comparison, memory test |
+| `myco report` | report with the four success criteria |
+| `myco sonify` | MIDI and WAV from a session |
+| `myco plan` | preview of the next turns without measuring |
+| `myco power` | how many turns are needed to detect an effect of a given size |
+| `myco sessions` | list of sessions in a folder |
+
+`--json` goes before the command (`myco --json report …`) and prints output for
+further processing. Commands that measure accept `--config file.toml` and
+`--simulate`. Useful when trying things out: `--turn-scale 0.05` makes all phases
+of a turn twenty times shorter while keeping their proportions.
+
+Without `--out` a recording goes to `data/<command>-<date>`. A folder that
+already holds a session is never overwritten; add `--resume` to continue it.
+
+## Live panel
+
+```bash
+myco panel --simulate            # no hardware, time runs 60 times faster
+myco panel --host 192.168.1.42   # with real mycelium
+```
+
+The browser opens a page with a voltage chart for every box and a drawing of the
+mycelium. A box glows with its current voltage, and a flash runs along the
+threads when a voltage spike starts. The threshold in millivolts is the same for
+all boxes, so killed mycelium does not flash just because it is quieter.
+
+Tap a rhythm on the large button, correct it in the eight squares and send it.
+It plays in the next turn; several people can queue up. When nobody plays, the
+program picks the rhythms, unless you untick that box. "Włącz dźwięk" turns on
+sound in the browser, so you can also hear it on a phone.
+
+**On a phone:** click "Otwórz na telefonie" and scan the QR code. The phone has
+to be on the same Wi-Fi. If Windows asks about the firewall, allow private
+networks. The address contains a random key, new for every run, because anyone
+who has it can send pulses to the mycelium. `--local` keeps the panel on this
+computer only.
+
+`myco run`, `myco listen` and `myco ear` show the same page when you add
+`--panel`. There it only displays, because the program decides what to play.
+
+<img src="docs/images/panel-phone.jpg" alt="The panel on a phone" width="300">
+
+## Playing from the keyboard
+
+```bash
+pip install -e ".[live]"                          # speaker; MIDI: ".[midi]"
+myco play --simulate --speed 60 --sound speaker   # no hardware, one turn in 20 s
+myco play --host 192.168.1.42 --sound speaker     # with real mycelium
+```
+
+During the silence phase the program asks for a rhythm. Press Enter to tap it on
+any key along with the count-in, or type a pattern (`x..x..x.`), `ai` (the AI
+picks the rhythm), `cisza` (silence) or `koniec` (end). Recording continues while
+you think, so the silence only gets longer.
+
+You hear three things: the chosen rhythm, single notes from the current voltage
+level, and, after the listening phase, the whole response sped up 30 times.
+During the pulses and for one minute after them the instrument stays silent,
+because it would be the electronics playing. `--record file.wav` saves what you
+hear. `--sound` and `--record` also work in `myco run` and `myco listen`.
+
+Rhythms played by a person carry their own label in the data (`human`) and are
+left out of the comparison between the AI and random choice.
+
+## Experiment guard
+
+A recording lasts for days, so the program watches it. Once a minute it checks
+every box and the surroundings:
+
+| Problem | How it is recognised |
+|---------|----------------------|
+| an electrode fell off | noise far above the usual level of this box, or a saturated input |
+| a needle was moved | the voltage level jumps within two seconds and stays there |
+| the substrate may be drying | humidity 12 points below the first hour |
+| too hot | a warning at 26°C; above 28°C the rhythms stop until it cools down |
+| no connection | the board stops sending data |
+| no data, a frozen reading, a full disk | directly |
+
+You hear about a problem once, when it goes away, and every 6 hours if it lasts.
+Every 12 hours a short "Wszystko gra" (all is well) arrives. The thresholds are
+in the `[guard]` section of the configuration. They are guesses to be corrected
+after the first days with real mycelium.
+
+**Notifications on a phone** go through the free app [ntfy](https://ntfy.sh),
+without an account. Run `myco notify` once and enter the topic it prints in the
+app. From then on every measurement with hardware sends alerts; on the simulator
+add `--notify`. The topic works like a password: whoever knows it can read the
+messages, which pass through the ntfy.sh server. It is stored in your home
+folder, not in the repository. `myco notify --off` turns notifications off.
+
+**After an interruption.** When the connection drops, the program keeps trying
+until the board comes back. The gap stays in the recording as missing data, and
+an interrupted turn is played again from the start with the same rhythm. If the
+program or the computer itself stopped, run the same command with `--resume` and
+the same `--out`. The recording continues, and the AI returns exactly to where
+it was. While an electrode is off, its box does not count towards the reward, so
+the AI does not learn from noise.
+
+Faults can be rehearsed on the simulator:
+
+```bash
+myco listen --simulate --hours 6 --fault electrode:live2@1 --fault disconnect@3+0.5
+```
+
+**What the guard does not see.** There is no moisture sensor in the substrate:
+drying is inferred from the humidity of the air at the sensor. And when the
+laptop itself loses power, nobody is left to send an alert. The sign is then the
+missing "Wszystko gra".
+
+## Fungal ear
+
+```bash
+myco ear --simulate --rounds 36              # a trial on the simulator
+myco ear --port COM3 --out data/ucho --panel   # 48 h with real mycelium
+myco ear --session data/ucho                 # recompute the result
+```
+
+The program plays four rhythms in random order. A model then looks **only at the
+response** and guesses which of them was played. Guessing blindly gives 25%. If
+living mycelium gives the rhythm away more often than killed mycelium and bare
+substrate, its signal carries a trace of the *pattern* of hits. This is stronger
+evidence than "the signal grew after a stimulus".
+
+![Fungal ear during a measurement](docs/images/ear.jpg)
+
+Three things keep the result honest:
+
+- **Equal dose.** Every rhythm has four hits, so counting pulses is not enough.
+  The program rejects a set with unequal rhythms.
+- **Rounds.** Each round contains every rhythm once, so the ageing of the sample
+  does not reveal the answer. A round with a gap or a broken electrode is left
+  out as a whole.
+- **No peeking.** The model never guesses a turn from a round it learned from.
+  The p-value comes from shuffling the labels within rounds, exactly the way the
+  order was drawn.
+
+The verdict is positive only if living mycelium is guessed above chance **and**
+better than each control group separately. If all boxes give the rhythm away
+equally, the report says that the ear may be hearing the electronics.
+
+**How long it takes.** On the simulator, 36 rounds (48 hours) gave a positive
+verdict in 45 of 60 runs, and living mycelium was guessed correctly in 43% of
+turns. With mycelium that does not respond, none of 60 runs gave a false positive
+verdict. The real effect may be weaker or absent, so a negative result after 48
+hours is not proof that the mycelium does not hear.
+
+The panel shows a running score while the measurement lasts. It learns only from
+earlier rounds and is there to watch; the conclusion comes from the report
+`ucho.md`.
+
+## What one turn looks like
+
+```
+│ silence 5 min │ rhythm 2 min │ listening 10 min │ rest 3 min │
+  ↑ baseline      ↑ cut from     ↑ response         ↑ still recording
+                    analysis       (minus 1st min)
+```
+
+The stimulus phase is left out of the analysis entirely, and the first minute of
+the listening phase is cut as well (`analysis.guard_s`). The reason is concrete:
+the pulses leave an electrical artifact that is visible **in the control boxes
+too**. Without this cut, the group comparison would measure the electronics
+instead of the mycelium. The simulator showed exactly that: killed mycelium
+"responded" more strongly than living mycelium.
+
+A rhythm is eight slots of 5 seconds, repeated three times, which makes exactly
+120 seconds, the length of the stimulus phase. A hit is a biphasic ±0.5 V pulse.
+
+## How the response is measured
+
+1. Short gaps in the data are filled, longer ones stay as gaps.
+2. Drift is removed with a running median over 10 minutes. The window has to be
+   clearly longer than a single spike (tens of seconds to a few minutes),
+   otherwise the filter eats the very thing we want to measure. The test
+   `test_za_krotkie_okno_zjada_odpowiedz` guards this.
+3. A metric is computed in a window before and after the stimulus. The default
+   metric, `activity`, is the mean absolute voltage change in mV per minute;
+   `spike_rate`, `spike_amplitude` and `range` are also available.
+4. Response of a turn = (after) − (before), expressed in standard deviations of
+   the **silent** turns of the same channel. Every fifth turn is silent precisely
+   to provide this reference.
+5. Groups are compared with a permutation test with Benjamini–Hochberg
+   correction, together with Cliff's delta and a bootstrap confidence interval.
+
+Spikes are detected with a threshold based on the MAD (median absolute
+deviation) and not on the standard deviation, because the spikes themselves
+would otherwise raise the threshold.
+
+## How the AI works
+
+The model is a **Bayesian linear regression** on rhythm features with a
+forgetting factor. Rhythms are chosen by **Thompson sampling** or **UCB**. There
+is no neural network and no graphics card is needed, because the problem is not
+the size of the data but the lack of it: one turn takes 20 minutes, so there are
+at most 72 trials a day, and the mycelium's response changes from day to day.
+
+Rhythm features: density, longest gap, mean gap, regularity of gaps, syncopation,
+clustering of hits and the weight of the first half. Two context features are
+added:
+
+- **recency** — whether this rhythm was played a moment ago,
+- **fatigue** — how often it has been played lately.
+
+Without these two features the agent plays the best rhythm over and over and the
+mycelium gets used to it. On the simulator (60 runs of 150 turns) the advantage
+over random choice then drops from +0.99 to +0.21 standard deviations.
+
+Rewards are scaled by the median and MAD and then clipped to ±4. Responses have a
+heavy tail (a single turn can give a z-score of several dozen), so without this
+step the model would learn mainly from outliers.
+
+**How much it gives.** In the second half of a session on the simulator, the
+rhythms chosen by the AI evoke a response stronger than random ones by 0.99
+standard deviations on average (standard error 0.13). About one run in seven
+comes out negative, so a single session settles nothing. This is a result of the
+simulator, not of the mycelium.
+
+By default the agent maximizes the mean over the boxes with living mycelium. You
+can train it on a single box: `reward_channel = "live1"` in the `[ai]` section or
+`myco run --reward-channel live1`. The report then judges criterion 3 on the same
+box. The advantage is similar (+1.03, standard error 0.19) and the results vary
+more.
+
+The comparison with random choice alternates every other turn instead of using
+separate days, because otherwise the time of day or the age of the sample could
+explain the difference. The agent also learns from the random turns, since they
+are the same measurements of the same mycelium; the comparison is about **who
+chooses** the rhythm.
+
+## What the report shows
+
+`myco report` computes the four success criteria from the project plan:
+
+| # | Criterion | When it says YES |
+|---|-----------|------------------|
+| 1 | It plays | continuous recording, less than 5% of data missing |
+| 2 | It responds | living mycelium responds more strongly than **every** control, after correction for multiple testing |
+| 3 | It learns | AI rhythms give a stronger response than random ones (also split into the first and second half of the session) |
+| 4 | It changes | after a few days the response to the same rhythms changes more than in the controls |
+
+The report also gives the correlation of the response with temperature and
+humidity. Values close to zero mean that the fungus is playing, not the weather.
+
+**An honest note on sample size.** With 4 living and 2 control boxes, the
+smallest possible p of a permutation test at the level of boxes is 1/15, about
+0.067. It cannot reach p < 0.05 even with a perfect difference. Criterion 4
+therefore runs two tests: at the level of boxes (honest but weak) and at the
+level of (box, rhythm) pairs (more trials, but pairs from the same box are not
+independent). The report shows both and says which one decided. A strong result
+here needs more boxes. `myco power` suggests the number of turns.
+
+## Hardware and firmware
+
+Wiring, channel map, pins and the dry run: [docs/hardware.md](docs/hardware.md)
+(in Polish).
+
+The firmware (PlatformIO, `firmware/esp32/`) uses no external libraries. The
+ADS1115 and SHT31 drivers are written on top of plain `Wire`, so that the build
+does not depend on other people's versions.
+
+```bash
+cd firmware/esp32
+pio run -t upload          # flash over USB
+pio device monitor -b 230400
+```
+
+The protocol logic can be checked without a board:
+
+```bash
+g++ -std=c++17 -I src test_native/test_protocol.cpp src/protocol.cpp -o mo_test && ./mo_test
+```
+
+`tests/test_firmware_protocol.py` compiles the same code and checks that the
+firmware accepts exactly the commands the Python side generates, and rejects
+those that break the safety limits. If you change the protocol on one side only,
+this test fails.
+
+## Electrical safety
+
+Current flows into the mycelium, so these rules are not a formality.
+
+1. **Nothing from the mains.** Power the ESP32 from a power bank and run the
+   laptop on battery. A switching power supply in the measurement path means
+   50 Hz interference and a possible leakage current through the sample.
+2. **A 10 kΩ resistor in every stimulus line.** At 0.5 V it limits the current to
+   50 µA even if the electrodes are shorted. The program rejects a configuration
+   with a resistor below 1 kΩ.
+3. **A 1.5 V amplitude limit, enforced in three places:** in the configuration
+   (`max_amplitude_v`), in the ESP32 driver on the computer
+   (`ABSOLUTE_MAX_AMPLITUDE_V`) and in the firmware itself (`kMaxAmplitudeMv`).
+   The board rejects too high a voltage even if the computer sends it. Start at
+   ±0.5 V and go higher only if stage 4 shows nothing.
+4. **A biphasic, symmetric pulse** that returns to the common potential after
+   every hit. This limits electrolysis and metal deposits on the needles. The
+   firmware does not allow a pulse longer than 200 ms or voltage switched on for
+   more than 10% of the time.
+5. **Do not touch the electrodes while the system is running.** The person plays
+   on a keyboard or a pad.
+6. **Stopping is immediate.** Ctrl+C ends the current turn and sends the board
+   the `Z` command, which turns the outputs off and disconnects the multiplexer.
+   Closing the program does the same.
+7. **Temperature limit.** The program stops the stimuli when the substrate
+   exceeds 28°C, because mycelium is damaged above 30°C. Recording goes on and
+   the rhythms return once it cools down by a degree. The firmware also warns
+   in the log.
+8. **Do not eat mushrooms from boxes with electrodes.**
+
+## Biological safety
+
+- Spores of cultivated mushrooms can cause allergic inflammation of the lungs.
+  Ventilate the room, remove the fruiting bodies before the caps flatten, and do
+  not keep samples in the bedroom. If you have asthma or a persistent cough,
+  stop and see a doctor.
+- Wear gloves and an FFP2 mask when opening the boxes.
+- Throw away moldy (green) samples closed; do not open them at home.
+- Open a pressure cooker only after it has cooled down and lost its pressure.
+
+## Assumptions and what this code does not know
+
+The program was written before any hardware was bought, so it makes assumptions.
+They are listed here so that they can be corrected once real data exists.
+
+**Hardware**
+
+- An ESP32 with the ESP-WROOM-32 chip (the S3 and C3 versions have no analog
+  outputs), four ADS1115 modules at addresses 0x48–0x4B, a CD74HC4067
+  multiplexer, an SHT31 sensor, stainless steel needle electrodes.
+- Eight boxes: 4 living mycelium, 2 killed, 2 bare substrate. The channel map is
+  in `configs/default.toml`, not in the code. `configs/koszyk1.toml` describes
+  the smaller first setup with one ADS1115 module.
+- Sampling at 1 Hz, range ±0.256 V (one bit is 7.8 µV), 8 measurements averaged
+  per channel.
+
+**Mycelium signal** (these numbers are the least certain)
+
+- Voltage spikes of a few millivolts, lasting tens of seconds to a few minutes,
+  rare (a few per hour).
+- Slow baseline drift over hours.
+- The response to a stimulus appears with a delay and fades within a few minutes.
+- Habituation to a repeated rhythm and a slow change of "preferences" from day to
+  day.
+
+These assumptions are written down in the simulator (`devices/simulator.py`) and
+nowhere else. The simulator **does not pretend to be biology**; it reproduces the
+signal properties that the software has to handle. If real mycelium turns out to
+be different, you correct one file and the tests show what stopped working.
+
+**What this code does not know**
+
+- How the real board will behave. The firmware compiles and the protocol is
+  tested against a fake board, but nothing has run on a physical ESP32 yet. The
+  speaker, the MIDI port and the panel on a physical phone have not been checked
+  either; the panel was tested in a browser on the simulator.
+- Whether the mycelium will respond to ±0.5 V at all. That is why the simulator
+  has `--response-strength 0`: the "stage 4 failed" scenario has to pass through
+  the whole program just as smoothly.
+- Whether a stronger stimulus will be needed, and whether electrical pulses or
+  tapping (`mode = "tap"`) will win. Both modes are implemented.
+- Which rhythm features matter to the mycelium. The list is a guess; if real
+  mycelium responds to something else, add a feature in `rhythms.py`.
+- Which scale and timbre will sound good. `--scale` offers six scales.
+
+**What is not in the code because it depends on the person**
+
+- The Wi-Fi network name and password (passed through environment variables when
+  building the firmware, not kept in the repository).
+- The musical style and the choice of sounds for a concert.
+- The protocol of a blind test with listeners; the program only gives the order
+  of recordings (`sonify.blind_test_pairs`).
+
+## Repository layout
+
+```
+configs/default.toml          configuration: channels, turn times, stimulus, AI
+configs/koszyk1.toml          the first, smaller setup: one box and one resistor
+docs/hardware.md              wiring and the dry run (in Polish)
+firmware/esp32/               firmware (PlatformIO) + protocol test in C++
+src/mycelial_orchestra/
+    config.py                 configuration and safety limits
+    rhythms.py                rhythms and their features
+    devices/                  simulator, ESP32, protocol, transport, reconnecting
+    recording.py              writing and reading sessions
+    analysis.py               signal, spikes, responses, group comparison
+    stats.py                  permutation tests and effect sizes
+    drift.py                  memory test, AI versus random choice
+    ai/                       model, agents, turn plan
+    live.py                   live playing: keyboard, speaker, MIDI
+    panel.py, web/            live panel: server and page
+    guard.py                  detecting faults during a recording
+    notify.py                 notifications on a phone (ntfy)
+    ear.py                    guessing the rhythm from the response
+    listeners.py              how sound, panel, guard and ear hook into a measurement
+    sonify.py                 MIDI and WAV
+    experiment.py             turn loop
+    report.py                 report with the success criteria
+    cli.py                    the myco command
+tests/                        tests, all without hardware
+```
+
+## Development
+
+```bash
+pytest -q                     # all tests (about a minute and a half)
+pytest -q -m "not slow"       # without the tests that simulate hundreds of turns
+ruff check src tests && ruff format --check src tests
+```
+
+CI (GitHub Actions) runs the tests on Python 3.11, 3.12 and 3.13, compiles the
+firmware protocol, builds the firmware for the ESP32 and runs the whole
+experiment on the simulator, including the fungal ear with a dropped connection,
+saving the reports as an artifact.
+
+License: MIT.

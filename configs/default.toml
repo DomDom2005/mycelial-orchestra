@@ -1,0 +1,141 @@
+# Konfiguracja domyslna: 8 pudelek, tura 20 minut, impulsy +/-0,5 V.
+# Wszystkie czasy w sekundach, napiecia w woltach.
+name = "jam-session"
+
+# -- kanaly ------------------------------------------------------------------
+# Cztery moduly ADS1115 po dwa wejscia roznicowe: AIN0-AIN1 (mux 0) i AIN2-AIN3 (mux 3).
+# Adresy ustawia sie nozka ADDR: GND=0x48, VDD=0x49, SDA=0x4A, SCL=0x4B.
+[[channels]]
+index = 0
+name = "live1"
+group = "live"
+adc_address = 0x48
+adc_mux = 0
+mux_channel = 0
+
+[[channels]]
+index = 1
+name = "live2"
+group = "live"
+adc_address = 0x48
+adc_mux = 3
+mux_channel = 1
+
+[[channels]]
+index = 2
+name = "live3"
+group = "live"
+adc_address = 0x49
+adc_mux = 0
+mux_channel = 2
+
+[[channels]]
+index = 3
+name = "live4"
+group = "live"
+adc_address = 0x49
+adc_mux = 3
+mux_channel = 3
+
+[[channels]]
+index = 4
+name = "killed1"
+group = "killed"
+adc_address = 0x4A
+adc_mux = 0
+mux_channel = 4
+notes = "grzybnia zabita w szybkowarze, 20 min"
+
+[[channels]]
+index = 5
+name = "killed2"
+group = "killed"
+adc_address = 0x4A
+adc_mux = 3
+mux_channel = 5
+notes = "grzybnia zabita w szybkowarze, 20 min"
+
+[[channels]]
+index = 6
+name = "substrate1"
+group = "substrate"
+adc_address = 0x4B
+adc_mux = 0
+mux_channel = 6
+notes = "sam pellet ze slomy, zwilzony do tej samej masy"
+
+[[channels]]
+index = 7
+name = "substrate2"
+group = "substrate"
+adc_address = 0x4B
+adc_mux = 3
+mux_channel = 7
+notes = "sam pellet ze slomy, zwilzony do tej samej masy"
+
+# -- tura --------------------------------------------------------------------
+[turn]
+baseline_s = 300.0    # cisza przed rytmem (odniesienie)
+stimulus_s = 120.0    # granie rytmu; wycinane z analizy
+listen_s = 600.0      # stad liczymy odpowiedz
+rest_s = 180.0        # przerwa
+sample_rate_hz = 1.0  # 1 probka na sekunde na kanal
+
+# -- bodziec -----------------------------------------------------------------
+[stimulus]
+mode = "electrical"        # "electrical", "tap" albo "none"
+amplitude_v = 0.5          # zaczynamy nisko i zwiekszamy dopiero po sprawdzeniu
+pulse_ms = 50.0            # jedna polowka impulsu dwufazowego
+series_resistor_ohm = 10000.0
+max_amplitude_v = 1.5      # twardy limit: wyzszej wartosci program nie przyjmie
+slot_s = 5.0
+slots = 8
+repeats = 3                # 8 pol * 5 s * 3 powtorzenia = 120 s, tyle co faza bodzca
+
+# -- analiza -----------------------------------------------------------------
+[analysis]
+# Okno usuwania dryfu musi byc dluzsze niz pojedynczy skok napiecia,
+# inaczej filtr usunie takze odpowiedz grzybni.
+detrend_window_s = 600.0
+# Pierwsza minuta po impulsach wypada z analizy: siedzi w niej artefakt
+# elektryczny, widoczny takze w pudelkach kontrolnych.
+guard_s = 60.0
+spike_threshold_sigma = 3.0
+min_spike_duration_s = 20.0
+metric = "activity"
+permutations = 10000
+alpha = 0.05
+random_seed = 20270117
+
+# -- AI ----------------------------------------------------------------------
+[ai]
+agent = "thompson"
+exploration = 1.0
+prior_variance = 1.0
+noise_variance = 1.0
+forget = 0.995      # stare tury licza sie mniej, bo grzybnia sie zmienia
+interleave = true   # AI i losowanie na przemian, w tych samych godzinach
+random_seed = 20270207
+
+# -- sonifikacja -------------------------------------------------------------
+[sonify]
+speedup = 30.0
+scale = "pentatonic_minor"
+root_midi = 48
+tempo_bpm = 60.0
+program = 89
+sample_rate_hz = 44100
+channel_voices = 8
+
+# -- straznik ----------------------------------------------------------------
+# Kiedy program ma wyslac powiadomienie. Progi sa szacunkiem: popraw je po
+# pierwszych dniach z prawdziwa grzybnia.
+[guard]
+saturation_v = 0.25        # wejscie nasycone: elektroda odpadla
+noise_floor_mv = 1.0       # szum ponizej tej wartosci nigdy nie alarmuje
+noise_factor = 8.0         # ile razy szum musi przekroczyc zwykly poziom kanalu
+jump_mv = 30.0             # nagly skok poziomu: ktos poruszyl igle
+humidity_drop_pct = 12.0   # spadek wilgotnosci wzgledem poczatku pomiaru
+temperature_warn_c = 26.0  # powyzej 28 stopni program przestaje grac bodzce
+heartbeat_h = 12.0         # co ile godzin wyslac "wszystko gra", 0 = nigdy
+remind_h = 6.0             # co ile godzin przypominac o trwajacym problemie

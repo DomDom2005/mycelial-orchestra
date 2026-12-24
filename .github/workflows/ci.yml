@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  testy:
+    name: Testy (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - name: Instalacja
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Styl kodu (ruff)
+        run: |
+          ruff check src tests
+          ruff format --check src tests
+      - name: Testy jednostkowe
+        run: pytest -q --durations=10
+
+  firmware:
+    name: Protokol firmware (C++)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Kompilacja i testy logiki protokolu
+        working-directory: firmware/esp32
+        run: |
+          g++ -std=c++17 -Wall -Wextra -Werror -I src \
+            test_native/test_protocol.cpp src/protocol.cpp -o mo_test
+          ./mo_test
+
+  firmware-build:
+    name: Budowa firmware (PlatformIO)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            firmware/esp32/.pio
+          key: pio-${{ runner.os }}-${{ hashFiles('firmware/esp32/platformio.ini') }}
+      - name: Instalacja PlatformIO
+        run: pip install platformio
+      - name: Kompilacja dla ESP32
+        working-directory: firmware/esp32
+        run: pio run -e esp32dev
+
+  przebieg:
+    name: Caly eksperyment na symulatorze
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Instalacja
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev]"
+      - name: Sprawdzenie calego lancucha
+        run: myco selftest
+      - name: Demo (2 dni po 12 tur)
+        run: myco demo --out out/ci --turns 12 --days 2 --permutations 1000
+      - name: Raport do podgladu
+        run: cat out/ci/raport.md
+      - name: Grzybowe ucho z zerwana lacznoscia i wznowieniem
+        run: |
+          myco ear --simulate --rounds 6 --fault disconnect@3+0.5 --out out/ucho
+          myco ear --simulate --rounds 8 --resume --out out/ucho
+      - uses: actions/upload-artifact@v4
+        with:
+          name: przebieg-symulatora
+          path: |
+            out/ci/raport.md
+            out/ci/raport.json
+            out/ucho/ucho.md
+            out/ci/grzyb.mid
+            out/ci/session.json
+          retention-days: 14

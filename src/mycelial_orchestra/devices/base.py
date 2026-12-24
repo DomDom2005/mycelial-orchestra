@@ -1,0 +1,135 @@
+"""Wspolny interfejs urzadzen pomiarowych: symulator i prawdziwy ESP32."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ..config import ChannelConfig, ExperimentConfig, StimulusConfig
+from ..rhythms import Rhythm
+
+
+@dataclass(slots=True)
+class Block:
+    """Kawalek zapisu: napiecia kanalow plus warunki otoczenia."""
+
+    #: ksztalt (liczba kanalow, liczba probek), wolty
+    samples: np.ndarray
+    #: czas pierwszej probki, sekundy od startu sesji
+    t0_s: float
+    sample_rate_hz: float
+    temperature_c: float = float("nan")
+    humidity_pct: float = float("nan")
+    dropped: int = 0
+
+    def __post_init__(self) -> None:
+        if self.samples.ndim != 2:
+            raise ValueError("samples musi miec ksztalt (kanaly, probki)")
+
+    @property
+    def n_channels(self) -> int:
+        return int(self.samples.shape[0])
+
+    @property
+    def n_samples(self) -> int:
+        return int(self.samples.shape[1])
+
+    @property
+    def times_s(self) -> np.ndarray:
+        return self.t0_s + np.arange(self.n_samples) / self.sample_rate_hz
+
+
+@dataclass(slots=True)
+class StimulusEvent:
+    """Zapis tego, co faktycznie zagralismy."""
+
+    rhythm_name: str
+    pattern: str
+    mode: str
+    amplitude_v: float
+    t_start_s: float
+    t_end_s: float
+    onsets_s: tuple[float, ...] = ()
+    channels: tuple[str, ...] = ()
+    meta: dict[str, float | str] = field(default_factory=dict)
+
+
+class Device(ABC):
+    """Zrodlo danych i nadajnik bodzcow.
+
+    Implementacje: `SimulatedMycelium` (bez sprzetu) i `ESP32Device` (port
+    szeregowy albo TCP). Kod eksperymentu nie wie, ktore z nich dostal.
+    """
+
+    def __init__(self, config: ExperimentConfig) -> None:
+        self.config = config
+        self._open = False
+
+    # -- cykl zycia --------------------------------------------------------
+    def open(self) -> None:
+        self._open = True
+
+    def close(self) -> None:
+        self._open = False
+
+    def __enter__(self) -> Device:
+        self.open()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
+    @property
+    def is_open(self) -> bool:
+        return self._open
+
+    @property
+    def channels(self) -> tuple[ChannelConfig, ...]:
+        return self.config.channels
+
+    # -- dane --------------------------------------------------------------
+    @abstractmethod
+    def read(self, n_samples: int) -> Block:
+        """Zwroc kolejne `n_samples` probek ze wszystkich kanalow."""
+
+    @abstractmethod
+    def stimulate(
+        self,
+        rhythm: Rhythm,
+        stimulus: StimulusConfig,
+        channels: tuple[ChannelConfig, ...] | None = None,
+    ) -> StimulusEvent:
+        """Zagraj rytm; zwroc zapis tego, co poszlo do pudelek."""
+
+    # -- informacje --------------------------------------------------------
+    @property
+    def kind(self) -> str:
+        return type(self).__name__
+
+    def describe(self) -> dict[str, object]:
+        return {
+            "kind": self.kind,
+            "channels": [c.name for c in self.channels],
+            "sample_rate_hz": self.config.turn.sample_rate_hz,
+        }
+
+    def self_test(self) -> dict[str, object]:
+        """Szybki test: czy da sie odczytac kilka probek bez bledu."""
+        was_open = self.is_open
+        if not was_open:
+            self.open()
+        try:
+            block = self.read(max(1, int(round(self.config.turn.sample_rate_hz))))
+            finite = bool(np.isfinite(block.samples).all())
+            return {
+                "ok": finite and block.n_channels == len(self.channels),
+                "n_channels": block.n_channels,
+                "n_samples": block.n_samples,
+                "all_finite": finite,
+                "rms_mv": float(np.sqrt(np.mean(block.samples**2)) * 1000.0),
+            }
+        finally:
+            if not was_open:
+                self.close()

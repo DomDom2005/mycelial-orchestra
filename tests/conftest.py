@@ -38,3 +38,9 @@ def session(tmp_path: Path, short_config: ExperimentConfig) -> Session:
         runner = ExperimentRunner(short_config, device, writer, selector)
         runner.run_days(8, 2, gap_s=86_400.0)
     return load_session(path)
+
+
+@pytest.fixture(autouse=True)
+def _own_notification_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Testy nigdy nie czytaja ani nie zmieniaja prawdziwego tematu powiadomien."""
+    monkeypatch.setenv("MYCO_HOME", str(tmp_path / "myco-home"))

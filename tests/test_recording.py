@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import time
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -211,3 +214,54 @@ def test_sesja_z_symulatora_ma_ciagly_czas(tmp_path: Path, short_config: Experim
     diffs = np.diff(session.times_s)
     assert np.allclose(diffs, 1.0 / short_config.turn.sample_rate_hz)
     assert session.meta["device"]["simulated"] is True
+
+
+def test_istniejaca_sesja_nie_ginie_przez_pomylke(
+    tmp_path: Path, short_config: ExperimentConfig
+) -> None:
+    with SessionWriter(tmp_path / "s", short_config) as writer:
+        writer.write_block(_block(short_config))
+    with pytest.raises(FileExistsError, match="--resume"):
+        SessionWriter(tmp_path / "s", short_config).open()
+    assert load_session(tmp_path / "s").n_samples == 10
+
+
+def test_wznowienie_zapisuje_przerwe_jako_braki(
+    tmp_path: Path, short_config: ExperimentConfig
+) -> None:
+    path = tmp_path / "s"
+    with SessionWriter(path, short_config) as writer:
+        writer.write_block(_block(short_config))
+    # zasilanie padlo w polowie wiersza, dwie minuty temu
+    with (path / "signal.csv").open("a", encoding="utf-8") as fh:
+        fh.write("10.000,21.0")
+    two_minutes_ago = time.time() - 120.0
+    os.utime(path / "signal.csv", (two_minutes_ago, two_minutes_ago))
+    assert load_session(path).n_samples == 10
+
+    with SessionWriter(path, short_config, resume=True) as writer:
+        assert writer.next_t_s == pytest.approx(130.0, abs=2.0)
+        writer.write_block(_block(short_config, t0=writer.next_t_s))
+    session = load_session(path)
+    assert np.allclose(np.diff(session.times_s), 1.0)
+    assert np.isnan(session.signals[:, 10:-10]).all()
+    assert np.isfinite(session.signals[:, :10]).all()
+    assert np.isfinite(session.signals[:, -10:]).all()
+    assert session.events[-1]["type"] == "resumed"
+    assert len(session.meta["resumed_utc"]) == 1
+
+
+def test_wznowienie_z_inna_konfiguracja_jest_odrzucane(
+    tmp_path: Path, short_config: ExperimentConfig
+) -> None:
+    with SessionWriter(tmp_path / "s", short_config):
+        pass
+    other = replace(short_config, name="inna")
+    with pytest.raises(ValueError, match="inna konfiguracje"):
+        SessionWriter(tmp_path / "s", other, resume=True).open()
+
+
+def test_wznowienie_bez_sesji_zaczyna_nowa(tmp_path: Path, short_config: ExperimentConfig) -> None:
+    with SessionWriter(tmp_path / "s", short_config, resume=True) as writer:
+        assert writer.next_t_s == 0.0
+        assert writer.earlier_turns == ()

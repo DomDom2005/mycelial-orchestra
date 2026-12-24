@@ -97,6 +97,7 @@ class ESP32Device(Device):
             raise ValueError("dwa kanaly wskazuja to samo wejscie ADS1115")
         self._backlog: deque[SampleMessage] = deque()
         self._gap_left = 0
+        self._last_sample_at = time.monotonic()
         self.bad_lines = 0
 
     # -- fabryki -----------------------------------------------------------
@@ -116,6 +117,10 @@ class ESP32Device(Device):
     def open(self) -> None:
         self.link.open()
         super().open()
+        # Po ponownym otwarciu numeracja probek i zaleglosci sa juz niewazne.
+        self._next_seq = None
+        self._gap_left = 0
+        self._backlog.clear()
         self._handshake()
         self._command(
             format_configure(
@@ -146,6 +151,10 @@ class ESP32Device(Device):
             finally:
                 self.link.close()
         super().close()
+
+    def abandon(self) -> None:
+        self.link.close()
+        super().abandon()
 
     def _token(self) -> str:
         return f"t{next(self._tokens)}"
@@ -239,8 +248,18 @@ class ESP32Device(Device):
                 self._next_seq = msg.seq
                 self._backlog.appendleft(msg)
                 continue
-            # numer mniejszy od oczekiwanego oznacza restart ukladu: liczymy od nowa
+            if self._next_seq is not None and msg.seq < self._next_seq:
+                # Numeracja sie cofnela, wiec uklad ruszyl od nowa. Nie mowi, jak
+                # dlugo go nie bylo, wiec przerwe liczymy zegarem komputera.
+                lost = int((time.monotonic() - self._last_sample_at) * rate) - 1
+                self._next_seq = msg.seq
+                if lost > 0:
+                    self._gap_left = lost
+                    self._last_sample_at = time.monotonic()
+                    self._backlog.appendleft(msg)
+                    continue
             self._next_seq = msg.seq + 1
+            self._last_sample_at = time.monotonic()
             values = msg.volts
             if len(values) < needed:
                 raise ValueError(f"uklad przyslal {len(values)} kanalow, a potrzeba {needed}")
@@ -307,8 +326,8 @@ class ESP32Device(Device):
             meta={"peak_current_ua": round(stimulus.peak_current_ua, 2)},
         )
 
-    def panic_stop(self) -> None:
-        """Przerwij bodziec natychmiast. Uzywane przez CLI po Ctrl+C."""
+    def silence(self) -> None:
+        """Przerwij bodziec natychmiast."""
         if self.is_open:
             self._command(format_stop(self._token()), wait=False)
 

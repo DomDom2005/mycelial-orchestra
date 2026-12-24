@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#15141b">
+<title>Jam session z grzybem</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/panel.css">
+</head>
+<body>
+<header class="top">
+  <h1>Jam session z grzybem</h1>
+  <p id="source" class="source">Łączę się z pomiarem…</p>
+  <dl class="room">
+    <div><dt>Temperatura</dt><dd id="temperature">–</dd></div>
+    <div><dt>Wilgotność</dt><dd id="humidity">–</dd></div>
+  </dl>
+  <div class="tools">
+    <button id="sound" type="button" aria-pressed="false">Włącz dźwięk</button>
+    <button id="phone" type="button" hidden>Otwórz na telefonie</button>
+  </div>
+</header>
+
+<div id="alerts" class="alerts" role="status" aria-live="polite"></div>
+
+<section class="strip" aria-label="Przebieg tury">
+  <p class="strip-text"><strong id="phase">Czekam na dane</strong> <span id="remaining"></span></p>
+  <div class="track" id="track">
+    <span data-phase="baseline">Cisza</span>
+    <span data-phase="stimulus">Rytm</span>
+    <span data-phase="listen">Słuchanie</span>
+    <span data-phase="rest">Przerwa</span>
+    <i id="head"></i>
+  </div>
+</section>
+
+<main>
+  <div class="wide">
+    <section class="stage" aria-label="Pudełka">
+      <canvas id="stage" role="img" aria-label="Rysunek grzybni: rozbłyska przy skokach napięcia"></canvas>
+    </section>
+
+    <section class="charts" aria-labelledby="charts-title">
+      <div class="charts-head">
+        <h2 id="charts-title">Napięcie w pudełkach</h2>
+        <p class="legend"><span class="key live"></span>żywa grzybnia <span class="key control"></span>kontrola <span class="key hit"></span>rytm</p>
+      </div>
+      <div id="charts" class="grid"></div>
+      <p class="note">Ta sama skala we wszystkich pudełkach, w miliwoltach. W czasie rytmu i tuż po nim widać ślad impulsów, a nie grzybnię, dlatego ten fragment jest przygaszony.</p>
+    </section>
+  </div>
+
+  <div class="side">
+    <section class="pad" id="pad" aria-labelledby="pad-title">
+      <h2 id="pad-title">Twój rytm</h2>
+      <div class="cells" id="cells" role="group" aria-label="Pola rytmu"></div>
+      <button class="drum" id="drum" type="button">
+        <b>Stukaj</b><span id="drum-hint">Pierwsze stuknięcie zaczyna odliczanie</span>
+      </button>
+      <div class="pad-actions">
+        <button class="primary" id="send" type="button" disabled>Zagraj grzybni</button>
+        <button id="wipe" type="button" disabled>Wyczyść</button>
+        <button id="ask-ai" type="button">Niech wybierze AI</button>
+      </div>
+      <p id="pad-note" class="note" role="status"></p>
+      <div class="queue" id="queue" hidden></div>
+      <label class="switch"><input type="checkbox" id="autopilot"> <span>Gdy nikt nie gra, rytm wybiera program</span></label>
+    </section>
+
+    <section class="ear" id="ear" aria-labelledby="ear-title" hidden>
+      <h2 id="ear-title">Grzybowe ucho</h2>
+      <p class="note">Model patrzy tylko na odpowiedź i zgaduje, który rytm zagrał.</p>
+      <div id="ear-board"></div>
+      <p id="ear-last" class="note"></p>
+    </section>
+
+    <section class="turns" aria-labelledby="turns-title">
+      <h2 id="turns-title">Ostatnie tury</h2>
+      <p class="note" id="turns-note">Siła odpowiedzi w odchyleniach od tur z ciszą.</p>
+      <table>
+        <thead><tr><th scope="col">Rytm</th><th scope="col">Kto</th><th scope="col">Żywa</th><th scope="col">Kontrola</th></tr></thead>
+        <tbody id="turns"></tbody>
+      </table>
+    </section>
+
+    <section class="log" aria-labelledby="log-title">
+      <h2 id="log-title">Dziennik strażnika</h2>
+      <p id="log-empty" class="note">Na razie bez uwag.</p>
+      <ul id="log"></ul>
+    </section>
+  </div>
+</main>
+
+<footer id="footer"><button id="stop" type="button">Zakończ granie</button></footer>
+
+<div id="tip" class="tip" hidden></div>
+<dialog id="phone-dialog">
+  <h2>Panel na telefonie</h2>
+  <p>Telefon musi być w tej samej sieci Wi-Fi. Zeskanuj kod aparatem.</p>
+  <img id="qr" alt="Kod QR z adresem panelu" width="240" height="240">
+  <form method="dialog"><button type="submit">Zamknij</button></form>
+</dialog>
+<script type="module" src="/panel.js"></script>
+</body>
+</html>

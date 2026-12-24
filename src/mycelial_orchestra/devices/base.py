@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import time
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from typing import Self
 
 import numpy as np
 
@@ -101,12 +103,16 @@ class Device(ABC):
     def close(self) -> None:
         self._open = False
 
-    def __enter__(self) -> Device:
+    def __enter__(self) -> Self:
         self.open()
         return self
 
     def __exit__(self, *exc: object) -> None:
         self.close()
+
+    def abandon(self) -> None:
+        """Porzuc zerwane polaczenie, nie probujac juz nic wysylac."""
+        self._open = False
 
     @property
     def is_open(self) -> bool:
@@ -129,6 +135,22 @@ class Device(ABC):
         channels: tuple[ChannelConfig, ...] | None = None,
     ) -> StimulusEvent:
         """Zagraj rytm; zwroc zapis tego, co poszlo do pudelek."""
+
+    def silence(self) -> None:  # noqa: B027 - pusta metoda to poprawna domyslna
+        """Przerwij trwajacy bodziec. Domyslnie nie ma czego przerywac."""
+
+    # -- czas --------------------------------------------------------------
+    def now_s(self) -> float:
+        """Zegar, ktorym mierzymy przerwy w lacznosci. Symulator ma wlasny."""
+        return time.monotonic()
+
+    def wait(self, seconds: float) -> None:
+        """Poczekaj, np. przed kolejna proba polaczenia."""
+        time.sleep(seconds)
+
+    def fast_forward(self, seconds: float) -> bool:
+        """Przeskocz przerwe bez zapisu. False = tego urzadzenia nie da sie przewinac."""
+        return False
 
     # -- informacje --------------------------------------------------------
     @property

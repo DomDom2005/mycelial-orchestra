@@ -90,12 +90,17 @@ jobs:
         run: myco demo --out out/ci --turns 12 --days 2 --permutations 1000
       - name: Raport do podgladu
         run: cat out/ci/raport.md
+      - name: Grzybowe ucho z zerwana lacznoscia i wznowieniem
+        run: |
+          myco ear --simulate --rounds 6 --fault disconnect@3+0.5 --out out/ucho
+          myco ear --simulate --rounds 8 --resume --out out/ucho
       - uses: actions/upload-artifact@v4
         with:
           name: przebieg-symulatora
           path: |
             out/ci/raport.md
             out/ci/raport.json
+            out/ucho/ucho.md
             out/ci/grzyb.mid
             out/ci/session.json
           retention-days: 14

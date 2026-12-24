@@ -192,7 +192,7 @@ def test_muzyka_gra_w_trakcie_tury_i_milczy_w_czasie_impulsow(
     recorder = _Recorder()
     player = live.LivePlayer(full_config, [recorder], speed=10.0)
     with SimulatedMycelium(full_config, seed=3) as device:
-        runner = ExperimentRunner(full_config, device, player=player)
+        runner = ExperimentRunner(full_config, device, listeners=[player])
         rhythm = Rhythm.from_string("r", "x..x..x.")
         runner.run_turn(TurnPlan(index=0, rhythm=rhythm, agent="human", kind="human"))
     assert recorder.clock == pytest.approx(full_config.turn.total_s / 10.0)
@@ -231,7 +231,7 @@ def test_namysl_grajacego_nie_robi_dziury_w_danych(
         SimulatedMycelium(short_config, seed=4) as device,
         SessionWriter(path, short_config, device=device.describe()) as writer,
     ):
-        runner = ExperimentRunner(short_config, device, writer, selector, player=player)
+        runner = ExperimentRunner(short_config, device, writer, selector, listeners=[player])
         runner.play(slow, max_turns=1)
     session = load_session(path)
     turn = session.turns[0]

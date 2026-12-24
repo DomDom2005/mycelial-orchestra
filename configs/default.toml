@@ -126,3 +126,16 @@ tempo_bpm = 60.0
 program = 89
 sample_rate_hz = 44100
 channel_voices = 8
+
+# -- straznik ----------------------------------------------------------------
+# Kiedy program ma wyslac powiadomienie. Progi sa szacunkiem: popraw je po
+# pierwszych dniach z prawdziwa grzybnia.
+[guard]
+saturation_v = 0.25        # wejscie nasycone: elektroda odpadla
+noise_floor_mv = 1.0       # szum ponizej tej wartosci nigdy nie alarmuje
+noise_factor = 8.0         # ile razy szum musi przekroczyc zwykly poziom kanalu
+jump_mv = 30.0             # nagly skok poziomu: ktos poruszyl igle
+humidity_drop_pct = 12.0   # spadek wilgotnosci wzgledem poczatku pomiaru
+temperature_warn_c = 26.0  # powyzej 28 stopni program przestaje grac bodzce
+heartbeat_h = 12.0         # co ile godzin wyslac "wszystko gra", 0 = nigdy
+remind_h = 6.0             # co ile godzin przypominac o trwajacym problemie

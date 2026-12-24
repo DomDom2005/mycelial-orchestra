@@ -19,7 +19,9 @@ tego symulatora, a nie danymi z literatury.
 from __future__ import annotations
 
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Literal, get_args
 
 import numpy as np
 
@@ -94,6 +96,49 @@ PROFILES: dict[Group, GroupProfile] = {
 }
 
 
+FaultKind = Literal["electrode", "drying", "heat", "disconnect"]
+
+
+@dataclass(frozen=True, slots=True)
+class Fault:
+    """Awaria zaplanowana w symulatorze.
+
+    * `electrode` - odpadla elektroda: silny szum i poziom daleko od zera,
+    * `drying` - podloze wysycha: wilgotnosc spada o 8 punktow na godzine,
+    * `heat` - w pokoju robi sie goraco,
+    * `disconnect` - uklad znika i nie daje sie otworzyc, az awaria minie.
+    """
+
+    kind: FaultKind
+    at_s: float
+    duration_s: float = float("inf")
+    channel: str = ""
+
+    def __post_init__(self) -> None:
+        if self.kind not in get_args(FaultKind):
+            raise ValueError(f"nieznana awaria {self.kind!r}: {', '.join(get_args(FaultKind))}")
+        if (self.kind == "electrode") != bool(self.channel):
+            raise ValueError("awaria electrode wymaga nazwy kanalu, a pozostale jej nie maja")
+
+    def active(self, t_s: float) -> bool:
+        return self.at_s <= t_s < self.at_s + self.duration_s
+
+    @classmethod
+    def parse(cls, text: str) -> Fault:
+        """`rodzaj[:kanal]@start_h[+czas_h]`, np. `electrode:live2@1.5` albo `disconnect@2+0.5`."""
+        head, sep, when = text.partition("@")
+        if not sep:
+            raise ValueError(f"awaria {text!r}: brakuje '@' i godziny, np. disconnect@2+0.5")
+        kind, _, channel = head.partition(":")
+        start, _, duration = when.partition("+")
+        return cls(
+            kind=kind,  # type: ignore[arg-type]
+            at_s=float(start) * 3600.0,
+            duration_s=float(duration) * 3600.0 if duration else float("inf"),
+            channel=channel,
+        )
+
+
 @dataclass(slots=True)
 class _ChannelState:
     channel: ChannelConfig
@@ -129,6 +174,8 @@ class SimulatedMycelium(Device):
         Jak bardzo "upodobania" grzybni zmieniaja sie w ciagu doby.
     failure_rate
         Prawdopodobienstwo na probke, ze kanal chwilowo zgubi dane.
+    faults
+        Zaplanowane awarie, do prob straznika eksperymentu.
     """
 
     def __init__(
@@ -143,6 +190,7 @@ class SimulatedMycelium(Device):
         habituation_strength: float = 0.4,
         failure_rate: float = 0.0,
         start_time_s: float = 0.0,
+        faults: Sequence[Fault] = (),
     ) -> None:
         super().__init__(config or default_config())
         self.rng = np.random.default_rng(seed)
@@ -155,6 +203,11 @@ class SimulatedMycelium(Device):
         self.habituation_strength = float(habituation_strength)
         self.failure_rate = float(failure_rate)
         self.t_s = float(start_time_s)
+        self.faults = tuple(faults)
+        for fault in self.faults:
+            if fault.channel:
+                self.config.channel(fault.channel)  # rzuci bledem przy literowce
+        self._weather_seed = seed
         self.stimulus_artifact_v = 1.5e-3
         self._artifact_until_s = -1.0
         self._states: list[_ChannelState] = []
@@ -182,18 +235,49 @@ class SimulatedMycelium(Device):
 
     # -- otoczenie ---------------------------------------------------------
     def _environment(self, t_s: float) -> tuple[float, float]:
-        """Dobowy cykl temperatury i wilgotnosci w pokoju."""
+        """Dobowy cykl temperatury i wilgotnosci w pokoju, bez skokow miedzy odczytami."""
         day = 2 * np.pi * t_s / 86_400.0
-        temp = 21.0 + 1.8 * np.sin(day - 1.0) + 0.2 * float(self.rng.normal())
-        hum = 62.0 - 4.0 * np.sin(day - 1.0) + 0.5 * float(self.rng.normal())
+        wobble = self._weather(t_s)
+        temp = 21.0 + 1.8 * np.sin(day - 1.0) + 0.2 * wobble[0]
+        hum = 62.0 - 4.0 * np.sin(day - 1.0) + 0.5 * wobble[1]
+        for fault in self.faults:
+            if fault.active(t_s):
+                hours = (t_s - fault.at_s) / 3600.0
+                if fault.kind == "heat":
+                    temp += min(10.0, 20.0 * hours)
+                elif fault.kind == "drying":
+                    hum -= 8.0 * hours
         return float(temp), float(np.clip(hum, 20.0, 99.0))
 
+    def _weather(self, t_s: float) -> np.ndarray:
+        """Losowe wahania, ktore zmieniaja sie plynnie miedzy wezlami co 10 minut.
+
+        Losowanie przy kazdym odczycie dawaloby skok temperatury (a z nia
+        napiecia) na granicy blokow, wiec sygnal zalezalby od tego, jak malymi
+        kawalkami czyta go program.
+        """
+        knot, part = divmod(t_s / 600.0, 1.0)
+        left, right = (
+            np.random.default_rng([self._weather_seed, int(k)]).normal(size=2)
+            for k in (knot, knot + 1)
+        )
+        return left + part * (right - left)
+
+    def _raise_if_disconnected(self) -> None:
+        if any(f.kind == "disconnect" and f.active(self.t_s) for f in self.faults):
+            raise ConnectionError("symulowana awaria: uklad nie odpowiada")
+
     # -- odczyt ------------------------------------------------------------
+    def open(self) -> None:
+        self._raise_if_disconnected()
+        super().open()
+
     def read(self, n_samples: int) -> Block:
         if not self.is_open:
             raise RuntimeError("urzadzenie nie jest otwarte (uzyj open() albo with)")
         if n_samples <= 0:
             raise ValueError("n_samples musi byc dodatnie")
+        self._raise_if_disconnected()
         rate = self.config.turn.sample_rate_hz
         dt = 1.0 / rate
         t0 = self.t_s
@@ -205,6 +289,9 @@ class SimulatedMycelium(Device):
 
         for i, st in enumerate(self._states):
             out[i] = self._channel_block(st, times, dt, temp) + common
+            for fault in self.faults:
+                if fault.channel == st.channel.name and fault.active(t0):
+                    out[i] += 0.12 + self.rng.normal(0.0, 4.0e-3, size=n_samples)
 
         dropped = 0
         if self.failure_rate > 0:
@@ -389,6 +476,20 @@ class SimulatedMycelium(Device):
             raise ValueError("czas nie moze byc ujemny")
         self.t_s += float(seconds)
         self._day_drift(seconds)
+
+    def fast_forward(self, seconds: float) -> bool:
+        if self.realtime:
+            return False
+        self.advance(seconds)
+        return True
+
+    def now_s(self) -> float:
+        return self.t_s
+
+    def wait(self, seconds: float) -> None:
+        if self.realtime:
+            time.sleep(seconds / self.speed)
+        self.advance(seconds)
 
     def tuning_table(self) -> dict[str, dict[str, float]]:
         """Ukryte upodobania kazdego pudelka (do sprawdzania, czy AI je znalazla)."""

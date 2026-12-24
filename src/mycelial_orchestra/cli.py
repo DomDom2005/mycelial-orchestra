@@ -5,8 +5,11 @@ Polecenia:
 * ``myco selftest``   - sprawdza, czy wszystko dziala (bez sprzetu)
 * ``myco demo``       - caly eksperyment na symulatorze: dane, raport, muzyka
 * ``myco listen``     - etap 2: nasluch bez bodzcow
-* ``myco play``       - jam session: ty podajesz rytm, grzybnia odpowiada na zywo
+* ``myco panel``      - panel w przegladarce: wykresy, grzybnia, rytm z telefonu
+* ``myco play``       - jam session w terminalu: ty podajesz rytm, grzybnia odpowiada
 * ``myco run``        - etap 4-6: tury z rytmem, AI i kontrolami
+* ``myco ear``        - grzybowe ucho: czy z odpowiedzi da sie odgadnac rytm
+* ``myco notify``     - powiadomienia straznika na telefon
 * ``myco analyze``    - analiza zapisanej sesji
 * ``myco report``     - raport z czterema kryteriami sukcesu
 * ``myco sonify``     - MIDI i WAV z sesji
@@ -23,7 +26,10 @@ import argparse
 import contextlib
 import json
 import sys
-from dataclasses import replace
+import time
+import webbrowser
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -34,8 +40,12 @@ from .ai.selector import RhythmSelector
 from .config import ExperimentConfig, default_config, load_config
 from .devices.base import Device
 from .devices.esp32 import ESP32Device
-from .devices.simulator import SimulatedMycelium
+from .devices.resilient import ResilientDevice
+from .devices.simulator import Fault, SimulatedMycelium
+from .ear import EAR_RHYTHMS, EarSelector, LiveEar, parse_ear_rhythms, write_ear_report
 from .experiment import ExperimentRunner, iter_turn_plans
+from .guard import Alert, Guard
+from .listeners import Listener
 from .live import (
     KeyboardInput,
     LivePlayer,
@@ -44,6 +54,22 @@ from .live import (
     SoundOutput,
     SpeakerOutput,
     WavOutput,
+)
+from .notify import (
+    DEFAULT_SERVER,
+    PhoneNotifier,
+    create_settings,
+    load_settings,
+    settings_path,
+)
+from .panel import (
+    DEFAULT_PORT,
+    Mode,
+    PanelHub,
+    PanelInput,
+    PanelServer,
+    PanelSound,
+    qr_terminal,
 )
 from .recording import SessionWriter, list_sessions, load_session
 from .rhythms import library
@@ -73,38 +99,53 @@ def _config(args: argparse.Namespace) -> ExperimentConfig:
 
 
 def _device(args: argparse.Namespace, cfg: ExperimentConfig) -> Device:
-    if (
-        getattr(args, "simulate", False)
-        or not getattr(args, "port", None)
-        and not getattr(args, "host", None)
-    ):
-        if not getattr(args, "simulate", False):
-            print(
-                "Nie podano --port ani --host, wiec uruchamiam symulator "
-                "(dodaj --simulate, zeby to bylo jawne).",
-                file=sys.stderr,
-            )
-        return SimulatedMycelium(
-            cfg,
-            seed=getattr(args, "seed", 20270117),
-            realtime=_wants_realtime(args),
-            speed=getattr(args, "speed", 1.0),
-            response_strength=getattr(args, "response_strength", 1.0),
+    if not _is_simulated(args):
+        if args.host:
+            return ESP32Device.over_tcp(cfg, args.host, args.tcp_port)
+        return ESP32Device.over_serial(cfg, args.port, args.baudrate)
+    if not args.simulate:
+        print(
+            "Nie podano --port ani --host, wiec uruchamiam symulator "
+            "(dodaj --simulate, zeby to bylo jawne).",
+            file=sys.stderr,
         )
-    if getattr(args, "host", None):
-        return ESP32Device.over_tcp(cfg, args.host, args.tcp_port)
-    return ESP32Device.over_serial(cfg, args.port, args.baudrate)
+    return SimulatedMycelium(
+        cfg,
+        seed=args.seed,
+        realtime=_wants_realtime(args),
+        speed=_speed(args),
+        response_strength=args.response_strength,
+        faults=[Fault.parse(text) for text in args.fault],
+    )
+
+
+def _is_simulated(args: argparse.Namespace) -> bool:
+    return args.simulate or not (args.port or args.host)
+
+
+def _speed(args: argparse.Namespace) -> float:
+    """Ile razy szybciej plynie czas. Prawdziwej grzybni nie da sie przyspieszyc."""
+    if not _is_simulated(args):
+        return 1.0
+    speed = getattr(args, "speed", None)
+    if speed is not None:
+        return float(speed)
+    return 60.0 if args.command == "panel" else 1.0
+
+
+def _wants_panel(args: argparse.Namespace) -> bool:
+    return args.command == "panel" or getattr(args, "panel", False)
 
 
 def _wants_realtime(args: argparse.Namespace) -> bool:
-    """Symulator musi czekac naprawde, gdy ktos slucha albo gra z klawiatury."""
-    if getattr(args, "realtime", False) or getattr(args, "sound", "none") != "none":
+    """Symulator musi czekac naprawde, gdy ktos slucha, patrzy albo gra z klawiatury."""
+    if args.realtime or getattr(args, "sound", "none") != "none" or _wants_panel(args):
         return True
     return args.command == "play" and not args.rhythms
 
 
-def _player(args: argparse.Namespace, cfg: ExperimentConfig) -> LivePlayer | None:
-    """Dzwiek na zywo wedlug `--sound` i `--record`; None, gdy nikt nie slucha."""
+def _sound_outputs(args: argparse.Namespace, cfg: ExperimentConfig) -> list[SoundOutput]:
+    """Dzwiek na zywo wedlug `--sound` i `--record`."""
     outputs: list[SoundOutput] = []
     if args.sound == "speaker":  # pragma: no cover - wymaga karty dzwiekowej
         outputs.append(SpeakerOutput(cfg.sonify))
@@ -112,10 +153,102 @@ def _player(args: argparse.Namespace, cfg: ExperimentConfig) -> LivePlayer | Non
         outputs.append(MidiOutput(cfg.sonify, args.midi_port))
     if args.record:
         outputs.append(WavOutput(cfg.sonify, args.record))
-    if not outputs and args.command != "play":
-        return None
-    simulated = not (args.port or args.host)
-    return LivePlayer(cfg, outputs, speed=args.speed if simulated else 1.0)
+    return outputs
+
+
+@dataclass(slots=True)
+class _Measurement:
+    """Wszystko, co jest otwarte na czas jednego pomiaru."""
+
+    cfg: ExperimentConfig
+    device: ResilientDevice
+    writer: SessionWriter
+    guard: Guard
+    listeners: Sequence[Listener]
+    hub: PanelHub | None
+
+    def runner(self, selector: RhythmSelector | EarSelector | None = None) -> ExperimentRunner:
+        return ExperimentRunner(
+            self.cfg,
+            self.device,
+            self.writer,
+            selector,
+            progress=_progress,
+            listeners=self.listeners,
+            pause_when_hot=True,
+            is_broken=self.guard.is_broken,
+        )
+
+
+@contextlib.contextmanager
+def _measurement(
+    args: argparse.Namespace, cfg: ExperimentConfig, *, mode: Mode, ear: LiveEar | None = None
+) -> Iterator[_Measurement]:
+    """Otworz uklad, zapis, straznika i to, o co poproszono w opcjach."""
+    out = Path(args.out or f"data/{args.command}-{time.strftime('%Y%m%d-%H%M%S')}")
+    inner = _device(args, cfg)
+    simulated = _is_simulated(args)
+    with contextlib.ExitStack() as stack:
+        # najpierw uklad: zly numer portu nie moze zostawic po sobie pustej sesji
+        device = stack.enter_context(ResilientDevice(inner))
+        writer = stack.enter_context(
+            SessionWriter(
+                out, cfg, device=inner.describe(), compress=args.compress, resume=args.resume
+            )
+        )
+        device.clock_s = writer.next_t_s
+
+        guard = Guard(
+            cfg, [_print_alert, lambda a: writer.write_event(_alert_event(a))], out_dir=out
+        )
+        device.on_connection = guard.connection
+        listeners: list[Listener] = [guard]
+        if ear is not None:
+            listeners.append(ear)
+
+        outputs = _sound_outputs(args, cfg)
+        hub = None
+        if _wants_panel(args):
+            hub = PanelHub(cfg, mode=mode, speed=_speed(args), simulated=simulated, ear=ear)
+            guard.handlers.append(hub.on_alert)
+            listeners.append(hub)
+            outputs.append(PanelSound(hub))
+            server = stack.enter_context(PanelServer(hub, port=args.panel_port, lan=not args.local))
+            _announce_panel(server, open_browser=not args.no_browser)
+        if outputs:
+            listeners.append(stack.enter_context(LivePlayer(cfg, outputs, speed=_speed(args))))
+
+        phone = load_settings()
+        if phone is not None and (not simulated or args.notify):
+            guard.handlers.append(stack.enter_context(PhoneNotifier(phone)))
+        elif args.notify:
+            raise ValueError("powiadomienia nie sa ustawione: uruchom najpierw `myco notify`")
+
+        try:
+            yield _Measurement(cfg, device, writer, guard, listeners, hub)
+        except Exception as exc:
+            guard.say("critical", "Pomiar się urwał", f"{exc} {guard.progress_text()}")
+            raise
+        guard.say("info", "Pomiar zakończony", guard.progress_text())
+    print(f"Sesja zapisana w {out}")
+
+
+def _announce_panel(server: PanelServer, *, open_browser: bool) -> None:
+    print(f"Panel: {server.url}")
+    if server.phone_url:
+        print(f"Telefon w tej samej sieci Wi-Fi: {server.phone_url}")
+        print('(kod QR jest w panelu pod przyciskiem "Otwórz na telefonie")')
+    if open_browser:  # pragma: no cover - otwiera okno
+        webbrowser.open(server.url)
+
+
+def _alert_event(alert: Alert) -> dict[str, Any]:
+    return {"type": "alert", **alert.to_dict()}
+
+
+def _print_alert(alert: Alert) -> None:
+    mark = "ok" if alert.resolved or alert.level == "info" else "!!"
+    print(f"  [{mark}] {alert.t_s / 3600:.1f} h  {alert.title}. {alert.message}", flush=True)
 
 
 def _print(data: Any, as_json: bool) -> None:
@@ -248,50 +381,36 @@ def cmd_demo(args: argparse.Namespace) -> int:
 def cmd_listen(args: argparse.Namespace) -> int:
     """Etap 2: zapis bez bodzcow przez zadana liczbe godzin."""
     cfg = _config(args)
-    device = _device(args, cfg)
-    out = Path(args.out)
-    with (
-        device,
-        SessionWriter(out, cfg, device=device.describe(), compress=args.compress) as writer,
-        _player(args, cfg) or contextlib.nullcontext() as player,
-    ):
-        runner = ExperimentRunner(cfg, device, writer, progress=_progress, player=player)
-        written = runner.listen_only(args.hours * 3600.0)
-        writer.note(f"nasluch bez bodzcow, {args.hours} h")
-    print(f"Zapisano {written} probek do {out}")
+    with _measurement(args, cfg, mode="listen") as m:
+        # po wznowieniu liczy sie czas od poczatku sesji, razem z przerwa
+        left = args.hours * 3600.0 - m.writer.next_t_s
+        written = m.runner().listen_only(max(0.0, left))
+        m.writer.note(f"nasluch bez bodzcow, {args.hours} h")
+        print(f"Zapisano {written} probek")
     return 0
 
 
 def cmd_run(args: argparse.Namespace) -> int:
     """Etapy 4-6: tury z rytmem, AI na przemian z losowaniem."""
     cfg = _config(args)
-    device = _device(args, cfg)
-    lib = library(size=args.library, seed=args.seed, slots=cfg.stimulus.slots)
     selector = RhythmSelector(
-        lib,
+        library(size=args.library, seed=args.seed, slots=cfg.stimulus.slots),
         cfg.ai,
         silence_every=args.silence_every,
         probe_every=args.probe_every,
     )
-    out = Path(args.out)
-    with (
-        device,
-        SessionWriter(out, cfg, device=device.describe(), compress=args.compress) as writer,
-        _player(args, cfg) or contextlib.nullcontext() as player,
-    ):
-        runner = ExperimentRunner(cfg, device, writer, selector, progress=_progress, player=player)
+    with _measurement(args, cfg, mode="run") as m:
+        runner = m.runner(selector)
+        runner.restore(m.writer.earlier_turns)
         runner.run_days(args.turns, args.days, gap_s=args.gap_hours * 3600.0)
-        summary = runner.summary()
-        writer.meta["runner_summary"] = summary
+        summary = m.writer.meta["runner_summary"] = runner.summary()
     _print(summary, args.json)
-    print(f"Sesja zapisana w {out}")
     return 0
 
 
 def cmd_play(args: argparse.Namespace) -> int:
     """Jam session: rytm podaje czlowiek (albo AI na zyczenie), grzybnia odpowiada."""
     cfg = _config(args)
-    device = _device(args, cfg)
     slots = cfg.stimulus.slots
     selector = RhythmSelector(library(size=args.library, seed=args.seed, slots=slots), cfg.ai)
     source: ScriptedInput | KeyboardInput
@@ -305,19 +424,79 @@ def cmd_play(args: argparse.Namespace) -> int:
             f"Tura trwa {cfg.turn.total_s / 60:.0f} min: cisza, rytm, sluchanie, przerwa. "
             "Rytm podajesz w fazie ciszy, Ctrl+C konczy po biezacej turze."
         )
-    out = Path(args.out)
-    with (
-        device,
-        SessionWriter(out, cfg, device=device.describe(), compress=args.compress) as writer,
-        _player(args, cfg) or contextlib.nullcontext() as player,
-    ):
-        runner = ExperimentRunner(cfg, device, writer, selector, progress=_progress, player=player)
+    with _measurement(args, cfg, mode="play") as m:
+        runner = m.runner(selector)
+        runner.restore(m.writer.earlier_turns, planned=False)
         runner.play(source, max_turns=args.turns)
-        summary = runner.summary()
-        writer.meta["runner_summary"] = summary
+        summary = m.writer.meta["runner_summary"] = runner.summary()
     _print(summary, args.json)
-    print(f"Sesja zapisana w {out}")
     return 0
+
+
+def cmd_panel(args: argparse.Namespace) -> int:
+    """Jam session w przegladarce: rytmy z telefonu albo komputera, reszte gra program."""
+    cfg = _config(args)
+    selector = RhythmSelector(
+        library(size=args.library, seed=args.seed, slots=cfg.stimulus.slots), cfg.ai
+    )
+    with _measurement(args, cfg, mode="play") as m:
+        assert m.hub is not None
+        runner = m.runner(selector)
+        runner.restore(m.writer.earlier_turns, planned=False)
+        runner.play(PanelInput(m.hub, selector), max_turns=args.turns)
+        summary = m.writer.meta["runner_summary"] = runner.summary()
+    _print(summary, args.json)
+    return 0
+
+
+def cmd_ear(args: argparse.Namespace) -> int:
+    """Grzybowe ucho: nagraj rundy rytmow i sprawdz, czy da sie je odgadnac z odpowiedzi."""
+    if args.session:
+        path = Path(args.session)
+    else:
+        cfg = _config(args)
+        rhythms = parse_ear_rhythms(args.rhythms) if args.rhythms else EAR_RHYTHMS
+        selector = EarSelector(rhythms, seed=args.seed)
+        turns = args.rounds * len(rhythms)
+        hours = turns * cfg.turn.total_s / 3600.0
+        print(f"{args.rounds} rund po {len(rhythms)} rytmy, razem {hours:.0f} h pomiaru.")
+        ear = LiveEar(cfg, rhythms)
+        with _measurement(args, cfg, mode="ear", ear=ear) as m:
+            runner = m.runner(selector)
+            runner.restore(m.writer.earlier_turns)
+            if m.writer.earlier_turns:
+                ear.replay(load_session(m.writer.path))
+            runner.run(max(0, turns - runner.turn_index))
+            path = m.writer.path
+    result, report_path = write_ear_report(load_session(path), permutations=args.permutations)
+    if args.json:
+        _print(result.to_dict(), True)
+    else:
+        print(result.to_markdown())
+        print(f"Raport zapisany w {report_path}")
+    return 0
+
+
+def cmd_notify(args: argparse.Namespace) -> int:
+    """Ustaw powiadomienia na telefon i wyslij probne."""
+    if args.off:
+        settings_path().unlink(missing_ok=True)
+        print("Powiadomienia wylaczone na tym komputerze.")
+        return 0
+    settings = load_settings() or create_settings(args.server)
+    print("1. Zainstaluj na telefonie aplikacje ntfy (Google Play, App Store albo F-Droid).")
+    print('2. W aplikacji nacisnij "+" i wpisz dokladnie ten temat:')
+    print(f"\n     {settings.topic}\n")
+    print("   Na Androidzie mozesz tez zeskanowac kod:")
+    print(qr_terminal(settings.app_link))
+    print("Temat dziala jak haslo: kto go zna, widzi powiadomienia. Nie publikuj go.")
+    with PhoneNotifier(settings) as phone:
+        phone.send("Grzybnia melduje się", "Powiadomienia działają. Tu odezwie się strażnik.")
+    if phone.sent:
+        print("Wyslalem probne powiadomienie. Od teraz straznik pisze przy kazdym pomiarze.")
+        return 0
+    print(f"Nie udalo sie wyslac: {phone.last_error}. Sprawdz internet i sprobuj ponownie.")
+    return 1
 
 
 def cmd_analyze(args: argparse.Namespace) -> int:
@@ -472,6 +651,31 @@ def build_parser() -> argparse.ArgumentParser:
             help="sila reakcji symulowanej grzybni; 0 = nie reaguje",
         )
         p.add_argument("--seed", type=int, default=20270117)
+        p.add_argument(
+            "--fault",
+            action="append",
+            default=[],
+            metavar="AWARIA",
+            help="awaria w symulatorze, np. electrode:live2@1.5, drying@3, heat@2+1, "
+            "disconnect@2+0.5 (godzina startu + czas trwania)",
+        )
+
+    def add_session_options(p: argparse.ArgumentParser) -> None:
+        p.add_argument("--out", help="katalog sesji (domyslnie data/<polecenie>-<data>)")
+        p.add_argument("--compress", action="store_true")
+        p.add_argument(
+            "--resume", action="store_true", help="dopisz do sesji z --out, jesli juz istnieje"
+        )
+        p.add_argument(
+            "--notify", action="store_true", help="wysylaj powiadomienia takze z symulatora"
+        )
+
+    def add_panel_options(p: argparse.ArgumentParser, *, optional: bool = True) -> None:
+        if optional:
+            p.add_argument("--panel", action="store_true", help="pokaz pomiar w przegladarce")
+        p.add_argument("--panel-port", type=int, default=DEFAULT_PORT)
+        p.add_argument("--local", action="store_true", help="panel tylko na tym komputerze")
+        p.add_argument("--no-browser", action="store_true", help="nie otwieraj przegladarki")
 
     def add_sound_options(p: argparse.ArgumentParser) -> None:
         p.add_argument(
@@ -485,7 +689,6 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument(
             "--speed",
             type=float,
-            default=1.0,
             help="ile razy szybciej plynie czas symulatora, np. 60 (tura w 20 s)",
         )
 
@@ -529,9 +732,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_config_options(p)
     add_device_options(p)
     add_sound_options(p)
+    add_session_options(p)
+    add_panel_options(p)
     p.add_argument("--hours", type=float, default=48.0)
-    p.add_argument("--out", default="data/nasluch")
-    p.add_argument("--compress", action="store_true")
     p.set_defaults(func=cmd_listen)
 
     p = sub.add_parser("run", help="etapy 4-6: tury z rytmem i AI")
@@ -544,8 +747,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--library", type=int, default=16, help="ile rytmow w bibliotece")
     p.add_argument("--silence-every", type=int, default=5)
     p.add_argument("--probe-every", type=int, default=7)
-    p.add_argument("--out", default="data/sesja")
-    p.add_argument("--compress", action="store_true")
+    add_session_options(p)
+    add_panel_options(p)
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("play", help="jam session: ty grasz rytm, grzybnia odpowiada")
@@ -558,9 +761,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="rytmy z listy zamiast z klawiatury, np. x..x..x.,ai,cisza",
     )
     p.add_argument("--library", type=int, default=16, help="z ilu rytmow wybiera AI")
-    p.add_argument("--out", default="data/jam")
-    p.add_argument("--compress", action="store_true")
+    add_session_options(p)
     p.set_defaults(func=cmd_play)
+
+    p = sub.add_parser("panel", help="panel w przegladarce: wykresy, grzybnia, rytm z telefonu")
+    add_config_options(p)
+    add_device_options(p)
+    add_sound_options(p)
+    add_session_options(p)
+    add_panel_options(p, optional=False)
+    p.add_argument("--turns", type=int, help="ile tur (domyslnie az klikniesz koniec)")
+    p.add_argument("--library", type=int, default=16, help="z ilu rytmow wybiera program")
+    p.set_defaults(func=cmd_panel)
+
+    p = sub.add_parser("ear", help="grzybowe ucho: czy z odpowiedzi da sie odgadnac rytm")
+    add_config_options(p)
+    add_device_options(p)
+    add_sound_options(p)
+    add_session_options(p)
+    add_panel_options(p)
+    p.add_argument("--rounds", type=int, default=36, help="ile rund; w rundzie kazdy rytm raz")
+    p.add_argument("--rhythms", help="wlasny zestaw, np. x.x.x.x.,xxxx.... (tyle samo uderzen)")
+    p.add_argument("--session", help="tylko policz wynik z nagranej juz sesji")
+    p.add_argument("--permutations", type=int, default=2000)
+    p.set_defaults(func=cmd_ear)
+
+    p = sub.add_parser("notify", help="ustaw powiadomienia straznika na telefon")
+    p.add_argument("--server", default=DEFAULT_SERVER, help="wlasny serwer ntfy")
+    p.add_argument("--off", action="store_true", help="wylacz powiadomienia")
+    p.set_defaults(func=cmd_notify)
 
     p = sub.add_parser("analyze", help="analiza zapisanej sesji")
     p.add_argument("session")
@@ -613,11 +842,17 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not hasattr(args, "json"):
         args.json = False
+    for stream in (sys.stdout, sys.stderr):  # stare konsole Windows nie znaja wszystkich znakow
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
     try:
         return int(args.func(args))
     except KeyboardInterrupt:  # pragma: no cover - zalezy od uzytkownika
         print("\nPrzerwane przez uzytkownika.", file=sys.stderr)
         return 130
+    except KeyError as exc:  # literowka w nazwie kanalu; str(KeyError) dodaje cudzyslow
+        print(f"Blad: {exc.args[0] if exc.args else exc}", file=sys.stderr)
+        return 1
     except (ValueError, OSError, RuntimeError) as exc:
         print(f"Blad: {exc}", file=sys.stderr)
         return 1

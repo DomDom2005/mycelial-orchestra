@@ -14,15 +14,21 @@ eksperyment, analizę, statystykę i muzykę na samym laptopie:
 ```bash
 pip install -e ".[dev]"
 myco selftest                 # sprawdza cały łańcuch, kilka sekund
+myco panel --simulate         # panel na żywo w przeglądarce, tura w 20 s
 myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 ```
+
+![Panel na żywo: świecąca grzybnia, wykresy napięcia i pole do wystukania rytmu](docs/images/panel.jpg)
 
 ## Spis treści
 
 - [Co to robi](#co-to-robi)
 - [Szybki start](#szybki-start)
 - [Polecenia](#polecenia)
-- [Granie na żywo](#granie-na-żywo)
+- [Panel na żywo](#panel-na-żywo)
+- [Granie z klawiatury](#granie-z-klawiatury)
+- [Strażnik eksperymentu](#strażnik-eksperymentu)
+- [Grzybowe ucho](#grzybowe-ucho)
 - [Jak wygląda jedna tura](#jak-wygląda-jedna-tura)
 - [Jak liczymy odpowiedź](#jak-liczymy-odpowiedź)
 - [Jak działa AI](#jak-działa-ai)
@@ -44,6 +50,9 @@ myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 | Statystyka | `stats.py` | testy permutacyjne, delta Cliffa, bootstrap, poprawka BH |
 | Test pamięci | `drift.py` | porównanie dnia pierwszego z ostatnim |
 | Granie na żywo | `live.py` | rytm z klawiatury, głośnik, MIDI i nagranie w trakcie tur |
+| Panel na żywo | `panel.py`, `web/` | wykresy, świecąca grzybnia i wystukiwanie rytmu w przeglądarce, także w telefonie |
+| Strażnik | `guard.py`, `notify.py` | wykrywa awarie w trakcie zapisu i powiadamia telefon |
+| Grzybowe ucho | `ear.py` | zgaduje rytm z samej odpowiedzi, żywa grzybnia kontra kontrole |
 | Sonifikacja | `sonify.py` | sygnał → MIDI i WAV, bez zewnętrznego syntezatora |
 | AI | `ai/` | regresja bayesowska na cechach rytmu, Thompson albo UCB |
 | Przebieg | `experiment.py` | pętla tur, bezpieczeństwo, nauka w locie |
@@ -70,7 +79,9 @@ Ze sprzętem (po wgraniu firmware, patrz [docs/hardware.md](docs/hardware.md)):
 
 ```bash
 myco doctor --port COM3                              # czy układ odpowiada
+myco notify                                          # raz: powiadomienia na telefon
 myco listen --port COM3 --hours 48 --out data/nasluch   # etap 2: sam nasłuch
+myco panel --port COM3 --out data/jam                # granie w przeglądarce
 myco run --port COM3 --turns 36 --days 3 --out data/sesja   # etapy 4-6
 myco report data/sesja --print
 myco sonify data/sesja --out out/koncert
@@ -87,8 +98,11 @@ pracy przez Wi-Fi zamiast `--port` podaj `--host 192.168.1.42`.
 | `myco demo` | cały eksperyment na symulatorze: dane, raport, MIDI, WAV |
 | `myco doctor` | czy układ odpowiada, jaki ma szum i rozdzielczość |
 | `myco listen` | etap 2: zapis bez bodźców przez zadaną liczbę godzin |
-| `myco play` | jam session: ty podajesz rytm, grzybnia odpowiada na żywo |
+| `myco panel` | jam session w przeglądarce, z rytmem z komputera albo telefonu |
+| `myco play` | jam session w terminalu, z rytmem z klawiatury |
 | `myco run` | etapy 4–6: tury z rytmem, AI na przemian z losowaniem |
+| `myco ear` | grzybowe ucho: czy z odpowiedzi da się odgadnąć rytm |
+| `myco notify` | ustawia powiadomienia strażnika na telefonie |
 | `myco analyze` | analiza zapisanej sesji, porównanie grup, test pamięci |
 | `myco report` | raport z czterema kryteriami sukcesu |
 | `myco sonify` | MIDI i WAV z sesji |
@@ -96,12 +110,44 @@ pracy przez Wi-Fi zamiast `--port` podaj `--host 192.168.1.42`.
 | `myco power` | ile tur potrzeba, żeby wykryć efekt danej wielkości |
 | `myco sessions` | lista sesji w katalogu |
 
-Każde polecenie przyjmuje `--json` (wynik do dalszego przetwarzania),
-`--config plik.toml` oraz `--simulate`. Przydatne przy próbach:
-`--turn-scale 0.05` skraca wszystkie fazy tury dwudziestokrotnie, zachowując
-proporcje.
+`--json` podaje się przed poleceniem (`myco --json report …`), a wynik nadaje się
+wtedy do dalszego przetwarzania. Polecenia, które mierzą, przyjmują
+`--config plik.toml` i `--simulate`. Przydatne przy próbach: `--turn-scale 0.05`
+skraca wszystkie fazy tury dwudziestokrotnie, zachowując proporcje.
 
-## Granie na żywo
+Bez `--out` zapis trafia do `data/<polecenie>-<data>`. Katalog, w którym jest już
+sesja, nigdy nie zostanie nadpisany; `--resume` dopisuje do niej dalszy ciąg.
+
+## Panel na żywo
+
+```bash
+myco panel --simulate            # bez sprzętu, czas płynie 60 razy szybciej
+myco panel --host 192.168.1.42   # z prawdziwą grzybnią
+```
+
+W przeglądarce otwiera się strona z wykresem napięcia każdego pudełka i
+rysunkiem grzybni. Pudełko świeci tak mocno, jak odchyla się jego napięcie, a gdy
+zaczyna się skok, po strzępkach biegnie błysk. Próg w miliwoltach jest taki sam
+dla wszystkich pudełek, więc zabita grzybnia nie rozbłyska tylko dlatego, że jest
+cichsza.
+
+Rytm wystukujesz na dużym przycisku, poprawiasz na ośmiu polach i wysyłasz. Zagra
+w najbliższej turze, a kilka osób może ustawić się w kolejce. Gdy nikt nie gra,
+rytmy wybiera program, chyba że to odznaczysz. „Włącz dźwięk" uruchamia dźwięk w
+przeglądarce, więc słychać go też w telefonie.
+
+**Na telefonie:** kliknij „Otwórz na telefonie" i zeskanuj kod QR. Telefon musi
+być w tej samej sieci Wi-Fi. Jeśli Windows zapyta o zaporę, zezwól na sieci
+prywatne. W adresie jest losowy klucz, nowy przy każdym uruchomieniu, bo kto go
+ma, ten może puszczać impulsy do grzybni. `--local` zostawia panel tylko na tym
+komputerze.
+
+`myco run`, `myco listen` i `myco ear` pokazują tę samą stronę po dodaniu
+`--panel`. Wtedy tylko wyświetla, bo o rytmach decyduje program.
+
+<img src="docs/images/panel-phone.jpg" alt="Panel na telefonie" width="300">
+
+## Granie z klawiatury
 
 ```bash
 pip install -e ".[live]"                          # głośnik; MIDI: ".[midi]"
@@ -122,6 +168,89 @@ w `myco run` i `myco listen`.
 
 Rytmy człowieka mają w danych osobną etykietę (`human`) i nie wchodzą do
 porównania AI z losowaniem.
+
+## Strażnik eksperymentu
+
+Zapis trwa całymi dniami, więc program go pilnuje. Co minutę sprawdza każde
+pudełko i otoczenie:
+
+| Problem | Po czym poznaje |
+|---------|-----------------|
+| odpadła elektroda | szum dużo większy niż zwykle w tym pudełku albo wejście poza zakresem |
+| ktoś poruszył igłę | poziom napięcia przeskakuje w dwie sekundy i już nie wraca |
+| podłoże może wysychać | wilgotność o 12 punktów niższa niż w pierwszej godzinie |
+| za ciepło | ostrzeżenie przy 26°C; powyżej 28°C rytmy czekają, aż ostygnie |
+| brak łączności | układ przestaje nadawać |
+| brak danych, wynik stoi w miejscu, pełny dysk | wprost |
+
+O problemie słyszysz raz, potem gdy minie, a jeśli trwa, to co 6 godzin. Co 12
+godzin przychodzi krótkie „Wszystko gra". Progi są w sekcji `[guard]`
+konfiguracji. To szacunki, które trzeba poprawić po pierwszych dniach z prawdziwą
+grzybnią.
+
+**Powiadomienia na telefon** idą przez darmową aplikację [ntfy](https://ntfy.sh),
+bez zakładania konta. Uruchom raz `myco notify` i wpisz w aplikacji temat, który
+się pokaże. Od tej pory ostrzeżenia wysyła każdy pomiar ze sprzętem; na
+symulatorze dodaj `--notify`. Temat działa jak hasło: kto go zna, może czytać
+wiadomości, które przechodzą przez serwer ntfy.sh. Leży w twoim katalogu domowym,
+a nie w repozytorium. `myco notify --off` wyłącza powiadomienia.
+
+**Po przerwie.** Gdy urwie się łączność, program próbuje do skutku. Dziura zostaje
+w zapisie jako brak danych, a przerwana tura gra od początku z tym samym rytmem.
+Jeśli zatrzymał się sam program albo komputer, uruchom to samo polecenie z
+`--resume` i tym samym `--out`. Zapis idzie dalej, a AI wraca dokładnie tam, gdzie
+była. Dopóki elektroda jest odłączona, jej pudełko nie liczy się do nagrody, więc
+AI nie uczy się szumu.
+
+Awarie da się przećwiczyć na symulatorze:
+
+```bash
+myco listen --simulate --hours 6 --fault electrode:live2@1 --fault disconnect@3+0.5
+```
+
+**Czego strażnik nie widzi.** W podłożu nie ma czujnika wilgoci: o wysychaniu
+wnioskujemy z wilgotności powietrza przy czujniku. A gdy zasilanie straci sam
+laptop, nie ma kto wysłać ostrzeżenia. Znakiem jest wtedy brak wiadomości
+„Wszystko gra".
+
+## Grzybowe ucho
+
+```bash
+myco ear --simulate --rounds 36              # próba na symulatorze
+myco ear --port COM3 --out data/ucho --panel   # 48 h z prawdziwą grzybnią
+myco ear --session data/ucho                 # ponowne policzenie wyniku
+```
+
+Program gra cztery rytmy w losowej kolejności. Potem model patrzy **tylko na
+odpowiedź** i zgaduje, który z nich zagrał. Zgadywanie na ślepo daje 25%. Jeśli
+żywa grzybnia zdradza rytm częściej niż zabita i samo podłoże, to w jej sygnale
+został ślad *układu* uderzeń. To mocniejszy dowód niż „po bodźcu sygnał wzrósł".
+
+![Grzybowe ucho w trakcie pomiaru](docs/images/ear.jpg)
+
+Trzy rzeczy pilnują, żeby wynik był uczciwy:
+
+- **Równa dawka.** Każdy rytm ma cztery uderzenia, więc nie wystarczy policzyć
+  impulsów. Program odrzuci zestaw z nierównymi rytmami.
+- **Rundy.** W każdej rundzie jest każdy rytm dokładnie raz, więc starzenie się
+  próbki nie zdradza odpowiedzi. Runda z dziurą albo z odpadniętą elektrodą
+  wypada w całości.
+- **Bez podglądania.** Model nigdy nie zgaduje tury z rundy, na której się uczył.
+  Wartość p pochodzi z tasowania etykiet wewnątrz rund, czyli dokładnie tak, jak
+  losowana była kolejność.
+
+Werdykt jest pozytywny tylko wtedy, gdy z żywej grzybni model trafia częściej niż
+przypadkiem **i** lepiej niż z każdej grupy kontrolnej osobno. Jeśli wszystkie
+pudełka zdradzają rytm tak samo, raport mówi, że ucho może słyszeć elektronikę.
+
+**Ile to trwa.** Na symulatorze 36 rund (48 godzin) dało werdykt pozytywny w 45 z
+60 przebiegów, a z żywej grzybni model trafiał w 43% tur. Gdy grzybnia nie
+reagowała, żaden z 60 przebiegów nie dał fałszywego sukcesu. Prawdziwy efekt może
+być słabszy albo żaden, więc wynik negatywny po 48 godzinach nie dowodzi, że
+grzybnia nie słyszy.
+
+W trakcie pomiaru panel pokazuje bieżący wynik. Uczy się on tylko na wcześniejszych
+rundach i jest do oglądania; wniosek daje raport `ucho.md`.
 
 ## Jak wygląda jedna tura
 
@@ -176,21 +305,21 @@ kontekstowe:
 
 Bez tych dwóch cech agent gra najlepszy rytm w kółko, a grzybnia się
 przyzwyczaja. Na symulatorze (60 przebiegów po 150 tur) przewaga nad losowaniem
-spada wtedy z +0,95 do +0,23 odchylenia.
+spada wtedy z +0,99 do +0,21 odchylenia.
 
 Nagrody skalujemy medianą i MAD, a potem przycinamy do ±4. Rozkład odpowiedzi
 ma ciężki ogon (pojedyncza tura potrafi dać z-score kilkudziesięciu), więc bez
 tego kroku model uczyłby się głównie na wartościach odstających.
 
 **Ile to daje.** W drugiej połowie sesji rytmy AI wywołują na symulatorze
-odpowiedź silniejszą od losowych średnio o 0,95 odchylenia (błąd standardowy
-0,12). Pojedynczy przebieg wychodzi na minus mniej więcej raz na sześć, więc
+odpowiedź silniejszą od losowych średnio o 0,99 odchylenia (błąd standardowy
+0,13). Pojedynczy przebieg wychodzi na minus mniej więcej raz na siedem, więc
 jedna sesja niczego nie przesądza. To wynik symulatora, nie grzybni.
 
 Agent domyślnie maksymalizuje średnią po pudełkach z żywą grzybnią. Możesz go
 uczyć na jednym pudełku: `reward_channel = "live1"` w sekcji `[ai]` albo
 `myco run --reward-channel live1`. Raport oceni wtedy kryterium 3 na tym samym
-pudełku. Przewaga jest podobna (+1,14, błąd standardowy 0,22), a wyniki mocniej
+pudełku. Przewaga jest podobna (+1,03, błąd standardowy 0,19), a wyniki mocniej
 skaczą.
 
 Porównanie z losowaniem jest przeplatane co drugą turę, a nie rozdzielone na
@@ -269,8 +398,9 @@ Do grzybni idzie prąd, więc te zasady nie są formalnością.
 6. **Przerwanie jest natychmiastowe.** Ctrl+C kończy bieżącą turę i wysyła do
    układu polecenie `Z`, które gasi wyjścia i rozłącza multiplekser. Zamknięcie
    programu też to robi.
-7. **Limit temperatury.** Program przerywa eksperyment, gdy podłoże przekroczy
-   28°C, bo powyżej 30°C grzybnia ulega uszkodzeniu. Firmware dodatkowo ostrzega
+7. **Limit temperatury.** Program wstrzymuje bodźce, gdy podłoże przekroczy
+   28°C, bo powyżej 30°C grzybnia ulega uszkodzeniu. Zapis trwa, a rytmy wracają,
+   gdy ostygnie o stopień. Firmware dodatkowo ostrzega
    w logu.
 8. **Grzybów z pudełek z elektrodami się nie je.**
 
@@ -318,8 +448,9 @@ poprawiasz jeden plik, a testy pokażą, co przestało działać.
 **Czego ten kod nie wie**
 
 - Jak zachowa się prawdziwy układ. Firmware się kompiluje, a protokół ma testy
-  na udawanym układzie, ale nic nie działało jeszcze na fizycznym ESP32. Głośnik
-  i port MIDI też nie były sprawdzone na prawdziwym urządzeniu.
+  na udawanym układzie, ale nic nie działało jeszcze na fizycznym ESP32. Głośnik,
+  port MIDI i panel na fizycznym telefonie też nie były sprawdzone; panel był
+  testowany w przeglądarce na symulatorze.
 - Czy grzybnia w ogóle odpowie na ±0,5 V. Dlatego symulator ma przełącznik
   `--response-strength 0`: scenariusz „etap 4 się nie udał" musi przechodzić
   przez cały program tak samo, bez wywrotki.
@@ -347,13 +478,18 @@ firmware/esp32/               firmware (PlatformIO) + test protokołu w C++
 src/mycelial_orchestra/
     config.py                 konfiguracja i limity bezpieczeństwa
     rhythms.py                rytmy i ich cechy
-    devices/                  symulator, ESP32, protokół, transport
+    devices/                  symulator, ESP32, protokół, transport, ponowne łączenie
     recording.py              zapis i odczyt sesji
     analysis.py               sygnał, skoki, odpowiedzi, porównanie grup
     stats.py                  testy permutacyjne i miary efektu
     drift.py                  test pamięci, AI kontra losowanie
     ai/                       model, agenci, plan tur
     live.py                   granie na żywo: klawiatura, głośnik, MIDI
+    panel.py, web/            panel na żywo: serwer i strona
+    guard.py                  wykrywanie awarii w trakcie zapisu
+    notify.py                 powiadomienia na telefon (ntfy)
+    ear.py                    zgadywanie rytmu z odpowiedzi
+    listeners.py              jak dźwięk, panel, strażnik i ucho podłączają się do pomiaru
     sonify.py                 MIDI i WAV
     experiment.py             pętla tur
     report.py                 raport z kryteriami sukcesu
@@ -364,13 +500,14 @@ tests/                        testy, wszystkie bez sprzętu
 ## Rozwój
 
 ```bash
-pytest -q                     # wszystkie testy (ok. minuty)
+pytest -q                     # wszystkie testy (ok. półtorej minuty)
 pytest -q -m "not slow"       # bez testów symulujących setki tur
 ruff check src tests && ruff format --check src tests
 ```
 
 CI (GitHub Actions) uruchamia testy na Pythonie 3.11, 3.12 i 3.13, kompiluje
-protokół firmware, buduje firmware dla ESP32 i przeprowadza cały
-eksperyment na symulatorze, zapisując raport jako artefakt.
+protokół firmware, buduje firmware dla ESP32 i przeprowadza cały eksperyment na
+symulatorze, razem z grzybowym uchem i zerwaną łącznością, zapisując raporty jako
+artefakt.
 
 Licencja: MIT.

@@ -18,6 +18,7 @@ import csv
 import gzip
 import json
 import platform
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
@@ -55,6 +56,8 @@ class TurnRecord:
     temperature_c: float = float("nan")
     humidity_pct: float = float("nan")
     notes: str = ""
+    #: kanaly z awaria: ich odpowiedz jest zapisana, ale AI sie na niej nie uczylo
+    ignored: list[str] = field(default_factory=list)
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)
@@ -134,7 +137,17 @@ class Session:
 
 
 class SessionWriter:
-    """Zapisuje sesje w trakcie pomiaru. Dane ida na dysk po kazdym bloku."""
+    """Zapisuje sesje w trakcie pomiaru. Dane ida na dysk po kazdym bloku.
+
+    Parametry
+    ---------
+    overwrite
+        True zastepuje sesje, ktora juz jest w tym katalogu. Domyslnie to blad,
+        bo skasowanie dwoch dni nasluchu przez pomylke byloby nie do odrobienia.
+    resume
+        True dopisuje do sesji z tego katalogu, a czas od ostatniej probki
+        zapisuje jako braki. Gdy sesji jeszcze nie ma, zaczyna nowa.
+    """
 
     def __init__(
         self,
@@ -144,8 +157,16 @@ class SessionWriter:
         device: Mapping[str, Any] | None = None,
         compress: bool = False,
         extra_meta: Mapping[str, Any] | None = None,
+        overwrite: bool = False,
+        resume: bool = False,
     ) -> None:
         self.path = Path(path)
+        self.overwrite = overwrite
+        self.resume = resume
+        #: od tej sekundy zaczyna sie to, co dopiero zapiszemy
+        self.next_t_s = 0.0
+        #: tury zapisane przed wznowieniem
+        self.earlier_turns: tuple[TurnRecord, ...] = ()
         self.config = config
         self.compress = compress
         self._signal_fh: TextIO | None = None
@@ -171,6 +192,14 @@ class SessionWriter:
     # -- cykl zycia --------------------------------------------------------
     def open(self) -> SessionWriter:
         self.path.mkdir(parents=True, exist_ok=True)
+        exists = (self.path / "session.json").exists()
+        if exists and not self.overwrite and not self.resume:
+            raise FileExistsError(
+                f"w {self.path} jest juz zapisana sesja: dodaj --resume, zeby ja dokonczyc, "
+                "albo podaj inny katalog w --out"
+            )
+        gap = self._prepare_resume() if exists and self.resume else None
+        mode = "a" if gap is not None else "w"
         signal_path = self.path / ("signal.csv.gz" if self.compress else "signal.csv")
         # plik zostaje otwarty na caly czas trwania sesji i zamyka go close(),
         # bo dane dopisujemy blok po bloku przez wiele godzin
@@ -179,15 +208,58 @@ class SessionWriter:
                 signal_path, "wt", newline="", encoding="utf-8"
             )
         else:
-            self._signal_fh = signal_path.open("w", newline="", encoding="utf-8")  # noqa: SIM115
+            self._signal_fh = signal_path.open(mode, newline="", encoding="utf-8")  # noqa: SIM115
         self._writer = csv.writer(self._signal_fh)
-        self._writer.writerow(
-            [*SIGNAL_HEADER_FIXED, *(f"ch_{c.name}" for c in self.config.channels)]
-        )
-        self._turns_fh = (self.path / "turns.jsonl").open("w", encoding="utf-8")
-        self._events_fh = (self.path / "events.jsonl").open("w", encoding="utf-8")
+        self._turns_fh = (self.path / "turns.jsonl").open(mode, encoding="utf-8")
+        self._events_fh = (self.path / "events.jsonl").open(mode, encoding="utf-8")
+        if gap is None:
+            self._writer.writerow(self._header())
+        else:
+            self.write_block(gap)
+            self.write_event(
+                {"type": "resumed", "t_s": gap.t0_s, "duration_s": gap.n_samples / self._rate}
+            )
         self._write_meta()
         return self
+
+    @property
+    def _rate(self) -> float:
+        return self.config.turn.sample_rate_hz
+
+    def _header(self) -> list[str]:
+        return [*SIGNAL_HEADER_FIXED, *(f"ch_{c.name}" for c in self.config.channels)]
+
+    def _prepare_resume(self) -> Block:
+        """Sprawdz stara sesje, usun urwany koniec i policz, ile trwala przerwa."""
+        signal_path = self.path / "signal.csv"
+        if self.compress or not signal_path.exists():
+            raise ValueError("wznawianie nie dziala dla sesji zapisanej z --compress")
+        previous = json.loads((self.path / "session.json").read_text(encoding="utf-8"))
+        if config_from_dict(previous["config"]) != self.config:
+            raise ValueError(
+                f"sesja w {self.path} ma inna konfiguracje: wznow ja z tymi samymi opcjami"
+            )
+        stopped = signal_path.stat().st_mtime
+        for name in ("signal.csv", "turns.jsonl", "events.jsonl"):
+            _drop_torn_tail(self.path / name)
+        rows, last_t = _count_rows(signal_path)
+        self._n_samples = rows
+        self.next_t_s = last_t + 1.0 / self._rate if rows else 0.0
+        self.earlier_turns = tuple(
+            TurnRecord.from_json(json.loads(x)) for x in _read_lines(self.path / "turns.jsonl")
+        )
+        n = max(0, int(round((time.time() - stopped) * self._rate)))
+        self.meta = {
+            **previous,
+            "resumed_utc": [*previous.get("resumed_utc", []), _utc_now()],
+        }
+        gap = Block(
+            samples=np.full((len(self.config.channels), n), np.nan),
+            t0_s=self.next_t_s,
+            sample_rate_hz=self._rate,
+        )
+        self.next_t_s += n / self._rate
+        return gap
 
     def close(self) -> None:
         self.meta["closed_utc"] = _utc_now()
@@ -247,6 +319,36 @@ class SessionWriter:
         self.write_event({"type": "note", "text": text, **fields})
 
 
+def _drop_torn_tail(path: Path) -> None:
+    """Obetnij ostatni wiersz, jesli zasilanie padlo w polowie jego zapisu."""
+    if not path.exists():
+        return
+    with path.open("rb+") as fh:
+        size = fh.seek(0, 2)
+        keep = size
+        while keep > 0:
+            start = max(0, keep - 4096)
+            fh.seek(start)
+            newline = fh.read(keep - start).rfind(b"\n")
+            if newline >= 0:
+                keep = start + newline + 1
+                break
+            keep = start
+        if keep < size:
+            fh.truncate(keep)
+
+
+def _count_rows(signal_path: Path) -> tuple[int, float]:
+    """Liczba probek w pliku i czas ostatniej z nich."""
+    rows, last = -1, ""  # pierwszy wiersz to naglowek
+    with signal_path.open(encoding="utf-8") as fh:
+        for line in fh:
+            if line.strip():
+                rows += 1
+                last = line
+    return max(rows, 0), float(last.split(",")[0]) if rows > 0 else 0.0
+
+
 def _fmt(value: float) -> str:
     if value is None or (isinstance(value, float) and np.isnan(value)):
         return ""
@@ -272,6 +374,8 @@ def load_session(path: str | Path) -> Session:
         reader = csv.reader(fh)
         header = next(reader)
         rows = [row for row in reader if row]
+    if rows and len(rows[-1]) != len(header):
+        rows.pop()  # sesja urwana w polowie zapisu wiersza
 
     channel_names = tuple(h[3:] for h in header[3:])
     if not rows:
@@ -309,7 +413,9 @@ def load_session(path: str | Path) -> Session:
 def _read_lines(path: Path) -> Iterator[str]:
     if not path.exists():
         return iter(())
-    return (line for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+    # wiersz bez znaku konca linii to urwany zapis
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    return (line for line in lines if line.strip() and line.endswith("\n"))
 
 
 def list_sessions(root: str | Path) -> tuple[Path, ...]:

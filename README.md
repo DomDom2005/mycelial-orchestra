@@ -14,8 +14,11 @@ whole experiment, the analysis, the statistics and the music on a laptop:
 ```bash
 pip install -e ".[dev]"
 myco selftest                 # checks the whole chain in a few seconds
+myco panel --simulate         # live panel in the browser, one turn in 20 s
 myco demo --out out/demo      # 2 days of 12 turns: report + MIDI + WAV
 ```
+
+![Live panel: glowing mycelium, voltage charts and a pad for tapping a rhythm](docs/images/panel.jpg)
 
 The program's messages, the reports and the files in `docs/` are in Polish.
 
@@ -24,7 +27,10 @@ The program's messages, the reports and the files in `docs/` are in Polish.
 - [What it does](#what-it-does)
 - [Quick start](#quick-start)
 - [Commands](#commands)
-- [Playing live](#playing-live)
+- [Live panel](#live-panel)
+- [Playing from the keyboard](#playing-from-the-keyboard)
+- [Experiment guard](#experiment-guard)
+- [Fungal ear](#fungal-ear)
 - [What one turn looks like](#what-one-turn-looks-like)
 - [How the response is measured](#how-the-response-is-measured)
 - [How the AI works](#how-the-ai-works)
@@ -46,6 +52,9 @@ The program's messages, the reports and the files in `docs/` are in Polish.
 | Statistics | `stats.py` | permutation tests, Cliff's delta, bootstrap, BH correction |
 | Memory test | `drift.py` | compares the first day with the last |
 | Live playing | `live.py` | rhythm from the keyboard, speaker, MIDI and recording during turns |
+| Live panel | `panel.py`, `web/` | charts, glowing mycelium and rhythm input in the browser, also on a phone |
+| Guard | `guard.py`, `notify.py` | detects faults during a recording and notifies your phone |
+| Fungal ear | `ear.py` | guesses the rhythm from the response alone, living mycelium against controls |
 | Sonification | `sonify.py` | signal → MIDI and WAV, no external synthesizer |
 | AI | `ai/` | Bayesian regression on rhythm features, Thompson or UCB |
 | Experiment | `experiment.py` | turn loop, safety, learning on the fly |
@@ -72,7 +81,9 @@ With hardware (after flashing the firmware, see [docs/hardware.md](docs/hardware
 
 ```bash
 myco doctor --port COM3                              # does the board respond
+myco notify                                          # once: alerts on your phone
 myco listen --port COM3 --hours 48 --out data/nasluch   # stage 2: listening only
+myco panel --port COM3 --out data/jam                # play in the browser
 myco run --port COM3 --turns 36 --days 3 --out data/sesja   # stages 4-6
 myco report data/sesja --print
 myco sonify data/sesja --out out/koncert
@@ -89,8 +100,11 @@ use `--host 192.168.1.42` instead of `--port`.
 | `myco demo` | the whole experiment on the simulator: data, report, MIDI, WAV |
 | `myco doctor` | whether the board responds, its noise and resolution |
 | `myco listen` | stage 2: recording without stimuli for a given number of hours |
-| `myco play` | jam session: you give the rhythm, the mycelium answers live |
+| `myco panel` | jam session in the browser, with rhythms from a computer or a phone |
+| `myco play` | jam session in the terminal, with a rhythm from the keyboard |
 | `myco run` | stages 4–6: turns with a rhythm, AI alternating with random choice |
+| `myco ear` | fungal ear: can the rhythm be guessed from the response |
+| `myco notify` | sets up guard notifications on your phone |
 | `myco analyze` | analysis of a saved session, group comparison, memory test |
 | `myco report` | report with the four success criteria |
 | `myco sonify` | MIDI and WAV from a session |
@@ -98,12 +112,43 @@ use `--host 192.168.1.42` instead of `--port`.
 | `myco power` | how many turns are needed to detect an effect of a given size |
 | `myco sessions` | list of sessions in a folder |
 
-Every command accepts `--json` (output for further processing),
-`--config file.toml` and `--simulate`. Useful when trying things out:
-`--turn-scale 0.05` makes all phases of a turn twenty times shorter while
-keeping their proportions.
+`--json` goes before the command (`myco --json report …`) and prints output for
+further processing. Commands that measure accept `--config file.toml` and
+`--simulate`. Useful when trying things out: `--turn-scale 0.05` makes all phases
+of a turn twenty times shorter while keeping their proportions.
 
-## Playing live
+Without `--out` a recording goes to `data/<command>-<date>`. A folder that
+already holds a session is never overwritten; add `--resume` to continue it.
+
+## Live panel
+
+```bash
+myco panel --simulate            # no hardware, time runs 60 times faster
+myco panel --host 192.168.1.42   # with real mycelium
+```
+
+The browser opens a page with a voltage chart for every box and a drawing of the
+mycelium. A box glows with its current voltage, and a flash runs along the
+threads when a voltage spike starts. The threshold in millivolts is the same for
+all boxes, so killed mycelium does not flash just because it is quieter.
+
+Tap a rhythm on the large button, correct it in the eight squares and send it.
+It plays in the next turn; several people can queue up. When nobody plays, the
+program picks the rhythms, unless you untick that box. "Włącz dźwięk" turns on
+sound in the browser, so you can also hear it on a phone.
+
+**On a phone:** click "Otwórz na telefonie" and scan the QR code. The phone has
+to be on the same Wi-Fi. If Windows asks about the firewall, allow private
+networks. The address contains a random key, new for every run, because anyone
+who has it can send pulses to the mycelium. `--local` keeps the panel on this
+computer only.
+
+`myco run`, `myco listen` and `myco ear` show the same page when you add
+`--panel`. There it only displays, because the program decides what to play.
+
+<img src="docs/images/panel-phone.jpg" alt="The panel on a phone" width="300">
+
+## Playing from the keyboard
 
 ```bash
 pip install -e ".[live]"                          # speaker; MIDI: ".[midi]"
@@ -124,6 +169,92 @@ hear. `--sound` and `--record` also work in `myco run` and `myco listen`.
 
 Rhythms played by a person carry their own label in the data (`human`) and are
 left out of the comparison between the AI and random choice.
+
+## Experiment guard
+
+A recording lasts for days, so the program watches it. Once a minute it checks
+every box and the surroundings:
+
+| Problem | How it is recognised |
+|---------|----------------------|
+| an electrode fell off | noise far above the usual level of this box, or a saturated input |
+| a needle was moved | the voltage level jumps within two seconds and stays there |
+| the substrate may be drying | humidity 12 points below the first hour |
+| too hot | a warning at 26°C; above 28°C the rhythms stop until it cools down |
+| no connection | the board stops sending data |
+| no data, a frozen reading, a full disk | directly |
+
+You hear about a problem once, when it goes away, and every 6 hours if it lasts.
+Every 12 hours a short "Wszystko gra" (all is well) arrives. The thresholds are
+in the `[guard]` section of the configuration. They are guesses to be corrected
+after the first days with real mycelium.
+
+**Notifications on a phone** go through the free app [ntfy](https://ntfy.sh),
+without an account. Run `myco notify` once and enter the topic it prints in the
+app. From then on every measurement with hardware sends alerts; on the simulator
+add `--notify`. The topic works like a password: whoever knows it can read the
+messages, which pass through the ntfy.sh server. It is stored in your home
+folder, not in the repository. `myco notify --off` turns notifications off.
+
+**After an interruption.** When the connection drops, the program keeps trying
+until the board comes back. The gap stays in the recording as missing data, and
+an interrupted turn is played again from the start with the same rhythm. If the
+program or the computer itself stopped, run the same command with `--resume` and
+the same `--out`. The recording continues, and the AI returns exactly to where
+it was. While an electrode is off, its box does not count towards the reward, so
+the AI does not learn from noise.
+
+Faults can be rehearsed on the simulator:
+
+```bash
+myco listen --simulate --hours 6 --fault electrode:live2@1 --fault disconnect@3+0.5
+```
+
+**What the guard does not see.** There is no moisture sensor in the substrate:
+drying is inferred from the humidity of the air at the sensor. And when the
+laptop itself loses power, nobody is left to send an alert. The sign is then the
+missing "Wszystko gra".
+
+## Fungal ear
+
+```bash
+myco ear --simulate --rounds 36              # a trial on the simulator
+myco ear --port COM3 --out data/ucho --panel   # 48 h with real mycelium
+myco ear --session data/ucho                 # recompute the result
+```
+
+The program plays four rhythms in random order. A model then looks **only at the
+response** and guesses which of them was played. Guessing blindly gives 25%. If
+living mycelium gives the rhythm away more often than killed mycelium and bare
+substrate, its signal carries a trace of the *pattern* of hits. This is stronger
+evidence than "the signal grew after a stimulus".
+
+![Fungal ear during a measurement](docs/images/ear.jpg)
+
+Three things keep the result honest:
+
+- **Equal dose.** Every rhythm has four hits, so counting pulses is not enough.
+  The program rejects a set with unequal rhythms.
+- **Rounds.** Each round contains every rhythm once, so the ageing of the sample
+  does not reveal the answer. A round with a gap or a broken electrode is left
+  out as a whole.
+- **No peeking.** The model never guesses a turn from a round it learned from.
+  The p-value comes from shuffling the labels within rounds, exactly the way the
+  order was drawn.
+
+The verdict is positive only if living mycelium is guessed above chance **and**
+better than each control group separately. If all boxes give the rhythm away
+equally, the report says that the ear may be hearing the electronics.
+
+**How long it takes.** On the simulator, 36 rounds (48 hours) gave a positive
+verdict in 45 of 60 runs, and living mycelium was guessed correctly in 43% of
+turns. With mycelium that does not respond, none of 60 runs gave a false positive
+verdict. The real effect may be weaker or absent, so a negative result after 48
+hours is not proof that the mycelium does not hear.
+
+The panel shows a running score while the measurement lasts. It learns only from
+earlier rounds and is there to watch; the conclusion comes from the report
+`ucho.md`.
 
 ## What one turn looks like
 
@@ -180,22 +311,22 @@ added:
 
 Without these two features the agent plays the best rhythm over and over and the
 mycelium gets used to it. On the simulator (60 runs of 150 turns) the advantage
-over random choice then drops from +0.95 to +0.23 standard deviations.
+over random choice then drops from +0.99 to +0.21 standard deviations.
 
 Rewards are scaled by the median and MAD and then clipped to ±4. Responses have a
 heavy tail (a single turn can give a z-score of several dozen), so without this
 step the model would learn mainly from outliers.
 
 **How much it gives.** In the second half of a session on the simulator, the
-rhythms chosen by the AI evoke a response stronger than random ones by 0.95
-standard deviations on average (standard error 0.12). About one run in six comes
-out negative, so a single session settles nothing. This is a result of the
+rhythms chosen by the AI evoke a response stronger than random ones by 0.99
+standard deviations on average (standard error 0.13). About one run in seven
+comes out negative, so a single session settles nothing. This is a result of the
 simulator, not of the mycelium.
 
 By default the agent maximizes the mean over the boxes with living mycelium. You
 can train it on a single box: `reward_channel = "live1"` in the `[ai]` section or
 `myco run --reward-channel live1`. The report then judges criterion 3 on the same
-box. The advantage is similar (+1.14, standard error 0.22) and the results vary
+box. The advantage is similar (+1.03, standard error 0.19) and the results vary
 more.
 
 The comparison with random choice alternates every other turn instead of using
@@ -276,8 +407,9 @@ Current flows into the mycelium, so these rules are not a formality.
 6. **Stopping is immediate.** Ctrl+C ends the current turn and sends the board
    the `Z` command, which turns the outputs off and disconnects the multiplexer.
    Closing the program does the same.
-7. **Temperature limit.** The program stops the experiment when the substrate
-   exceeds 28°C, because mycelium is damaged above 30°C. The firmware also warns
+7. **Temperature limit.** The program stops the stimuli when the substrate
+   exceeds 28°C, because mycelium is damaged above 30°C. Recording goes on and
+   the rhythms return once it cools down by a degree. The firmware also warns
    in the log.
 8. **Do not eat mushrooms from boxes with electrodes.**
 
@@ -325,7 +457,8 @@ be different, you correct one file and the tests show what stopped working.
 
 - How the real board will behave. The firmware compiles and the protocol is
   tested against a fake board, but nothing has run on a physical ESP32 yet. The
-  speaker and the MIDI port have not been checked on a real device either.
+  speaker, the MIDI port and the panel on a physical phone have not been checked
+  either; the panel was tested in a browser on the simulator.
 - Whether the mycelium will respond to ±0.5 V at all. That is why the simulator
   has `--response-strength 0`: the "stage 4 failed" scenario has to pass through
   the whole program just as smoothly.
@@ -353,13 +486,18 @@ firmware/esp32/               firmware (PlatformIO) + protocol test in C++
 src/mycelial_orchestra/
     config.py                 configuration and safety limits
     rhythms.py                rhythms and their features
-    devices/                  simulator, ESP32, protocol, transport
+    devices/                  simulator, ESP32, protocol, transport, reconnecting
     recording.py              writing and reading sessions
     analysis.py               signal, spikes, responses, group comparison
     stats.py                  permutation tests and effect sizes
     drift.py                  memory test, AI versus random choice
     ai/                       model, agents, turn plan
     live.py                   live playing: keyboard, speaker, MIDI
+    panel.py, web/            live panel: server and page
+    guard.py                  detecting faults during a recording
+    notify.py                 notifications on a phone (ntfy)
+    ear.py                    guessing the rhythm from the response
+    listeners.py              how sound, panel, guard and ear hook into a measurement
     sonify.py                 MIDI and WAV
     experiment.py             turn loop
     report.py                 report with the success criteria
@@ -370,13 +508,14 @@ tests/                        tests, all without hardware
 ## Development
 
 ```bash
-pytest -q                     # all tests (about a minute)
+pytest -q                     # all tests (about a minute and a half)
 pytest -q -m "not slow"       # without the tests that simulate hundreds of turns
 ruff check src tests && ruff format --check src tests
 ```
 
 CI (GitHub Actions) runs the tests on Python 3.11, 3.12 and 3.13, compiles the
 firmware protocol, builds the firmware for the ESP32 and runs the whole
-experiment on the simulator, saving the report as an artifact.
+experiment on the simulator, including the fungal ear with a dropped connection,
+saving the reports as an artifact.
 
 License: MIT.

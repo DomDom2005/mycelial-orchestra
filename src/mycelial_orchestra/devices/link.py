@@ -236,10 +236,12 @@ class TcpLink(Link):
     Zapis trwa dniami, a Wi-Fi czasem znika. Po zerwaniu polaczenia (albo po
     ciszy dluzszej niz czas oczekiwania) lacze samo laczy sie ponownie przez
     najwyzej `reconnect_s` sekund. Probki z przerwy przepadaja, ale widac je
-    jako luke w numeracji, wiec w zapisie sa brakiem danych.
+    jako luke w numeracji, wiec w zapisie sa brakiem danych. Dluzsza awaria
+    konczy sie bledem, a zajmuje sie nia `ResilientDevice`: ostrzega i probuje
+    dalej, az do skutku.
     """
 
-    def __init__(self, host: str, port: int = 3333, *, reconnect_s: float = 300.0) -> None:
+    def __init__(self, host: str, port: int = 3333, *, reconnect_s: float = 20.0) -> None:
         self.host = host
         self.port = port
         self.reconnect_s = reconnect_s

@@ -32,6 +32,7 @@ from .ai.selector import RhythmSelector, TurnPlan
 from .analysis import detrend
 from .config import ExperimentConfig, SonifyConfig
 from .devices.base import Block
+from .listeners import Listener
 from .rhythms import SILENCE, Rhythm
 from .sonify import Note, live_frame, render_wav, rhythm_to_notes, signal_to_notes
 
@@ -413,7 +414,7 @@ class WavOutput:
 
 
 # ------------------------------------------------------------------ granie ---
-class LivePlayer:
+class LivePlayer(Listener):
     """Slucha przebiegu eksperymentu i gra. Podlacza sie go do `ExperimentRunner`.
 
     Parametry
@@ -444,11 +445,9 @@ class LivePlayer:
         self._voices = voices or list(range(len(cfg.channels)))
         self._history = np.zeros((len(cfg.channels), 0))
         self._rhythm: Rhythm | None = None
-
-    @property
-    def chunk_s(self) -> float:
-        """Jak male kawalki sygnalu czytac, zeby dzwiek nadazal."""
-        return self.NOTE_EVERY_S * self.speed
+        self.chunk_s = self.NOTE_EVERY_S * speed
+        #: ile sekund sygnalu minelo od ostatniej nuty
+        self._since_note_s = 0.0
 
     def _play(self, notes: Sequence[Note]) -> None:
         if notes:
@@ -460,9 +459,9 @@ class LivePlayer:
         channel = position % min(self.cfg.sonify.channel_voices, 15)
         return channel if channel < 9 else channel + 1
 
-    def on_rhythm(self, rhythm: Rhythm) -> None:
+    def on_rhythm(self, plan: TurnPlan) -> None:
         """Zagraj wybrany rytm od razu, w tempie dla ucha."""
-        self._rhythm = rhythm
+        self._rhythm = plan.rhythm
         self._play(self._rhythm_notes())
 
     def _rhythm_notes(self) -> list[Note]:
@@ -471,14 +470,17 @@ class LivePlayer:
         return rhythm_to_notes(self._rhythm, slot_s=TAP_SLOT_S, repeats=1, speedup=1.0)
 
     def on_block(self, phase: str, block: Block, phase_offset_s: float) -> None:
-        """Nowy kawalek sygnalu, `phase_offset_s` sekund po poczatku fazy."""
         # W czasie impulsow i tuz po nich napiecie to artefakt elektroniki.
         artifact = phase == "stimulus" or (
             phase == "listen" and phase_offset_s < self.cfg.analysis.guard_s
         )
         if not artifact:
             self._history = np.hstack([self._history, block.samples])[:, -self._keep :]
-            self._play(self._live_notes(block.sample_rate_hz))
+            # Ktos inny moze czytac drobniej niz my, a nuta ma padac co NOTE_EVERY_S.
+            self._since_note_s += block.n_samples / block.sample_rate_hz
+            if self._since_note_s >= self.chunk_s - 1e-6:
+                self._since_note_s = 0.0
+                self._play(self._live_notes(block.sample_rate_hz))
         for out in self.outputs:
             out.advance(block.n_samples / block.sample_rate_hz / self.speed)
 
@@ -500,10 +502,11 @@ class LivePlayer:
             )
         return notes
 
-    def on_response(self, listen: Block) -> None:
+    def on_response(self, listen: Block, rhythm: Rhythm) -> None:
         """Koniec sluchania: rytm, a po nim odpowiedz grzybni jako fraza."""
         rate = listen.sample_rate_hz
         guard = min(int(round(self.cfg.analysis.guard_s * rate)), listen.n_samples - 1)
+        self._rhythm = rhythm
         lead = self._rhythm_notes()
         offset = len(self._rhythm) * TAP_SLOT_S if self._rhythm is not None else 0.0
         phrase = []

@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import contextlib
 import signal as signal_module
-from collections.abc import Callable, Iterator
+from collections import Counter
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import numpy as np
 
@@ -26,8 +27,10 @@ from . import analysis
 from .ai.selector import RhythmSelector, TurnPlan
 from .config import ExperimentConfig, default_config
 from .devices.base import Block, Device, concat_blocks
+from .devices.resilient import RecordingInterrupted, ResilientDevice
 from .devices.simulator import SimulatedMycelium
-from .live import JamFinished, LivePlayer
+from .listeners import Listener, Listeners
+from .live import JamFinished
 from .recording import SessionWriter, TurnRecord
 from .rhythms import Rhythm, library
 
@@ -36,6 +39,16 @@ ProgressHook = Callable[[str, dict[str, Any]], None]
 
 class SafetyError(RuntimeError):
     """Przekroczony limit bezpieczenstwa: eksperyment zostaje zatrzymany."""
+
+
+class TurnSource(Protocol):
+    """Kto wybiera rytmy kolejnych tur: `RhythmSelector` albo `EarSelector`."""
+
+    def next_turn(self) -> TurnPlan: ...
+
+    def observe(self, plan: TurnPlan, reward: float) -> None: ...
+
+    def describe(self) -> dict[str, object]: ...
 
 
 @dataclass(slots=True)
@@ -101,8 +114,15 @@ class ExperimentRunner:
         Zapis sesji. Bez niego dane nie trafiaja na dysk.
     selector
         Wybor rytmow. Bez niego tury graja cisze (etap 2: samo sluchanie).
-    player
-        Dzwiek na zywo. Z nim sygnal jest czytany malymi kawalkami.
+    listeners
+        Dzwiek, panel, straznik i ucho. Jesli ktorys chce malych kawalkow
+        sygnalu, faza jest czytana po kawalku.
+    pause_when_hot
+        Co robic po przekroczeniu temperatury. False: zakoncz eksperyment.
+        True: przestan grac, zapisuj dalej i wroc do tur, gdy ostygnie.
+    is_broken
+        Mowi, czy kanal ma teraz awarie (np. odpadla elektroda). Takiego
+        kanalu nie liczymy do nagrody, bo AI uczyloby sie szumu.
     """
 
     def __init__(
@@ -110,11 +130,13 @@ class ExperimentRunner:
         config: ExperimentConfig,
         device: Device,
         writer: SessionWriter | None = None,
-        selector: RhythmSelector | None = None,
+        selector: TurnSource | None = None,
         *,
         progress: ProgressHook | None = None,
         max_temperature_c: float = 28.0,
-        player: LivePlayer | None = None,
+        listeners: Sequence[Listener] = (),
+        pause_when_hot: bool = False,
+        is_broken: Callable[[str], bool] = lambda channel: False,
     ) -> None:
         self.config = config
         self.device = device
@@ -122,11 +144,18 @@ class ExperimentRunner:
         self.selector = selector
         self.progress = progress
         self.max_temperature_c = max_temperature_c
-        self.player = player
+        self.listeners = Listeners(listeners)
+        self.pause_when_hot = pause_when_hot
+        self.is_broken = is_broken
+        if isinstance(device, ResilientDevice):
+            device.should_stop = lambda: self._stop_requested
         self.standardizer = OnlineStandardizer()
         self.outcomes: list[TurnOutcome] = []
         self.turn_index = 0
         self._stop_requested = False
+        self._restored: list[TurnRecord] = []
+        #: rytm tury w toku; po przerwie w zapisie gramy go jeszcze raz
+        self._plan_in_progress: TurnPlan | None = None
         self._check_timing()
 
     # -- kontrola spojnosci ------------------------------------------------
@@ -150,24 +179,41 @@ class ExperimentRunner:
         return block, _bounds(block)
 
     def _read_and_write(self, phase: str, n_samples: int) -> Block:
-        """Przeczytaj i od razu zapisz; przy graniu na zywo malymi kawalkami."""
-        if self.player is None:
-            block = self.device.read(n_samples)
-            self._write(block)
-            return block
-        chunk = self._chunk_samples()
+        """Przeczytaj i od razu zapisz; po kawalku, jesli ktos slucha na biezaco."""
+        chunk = self._chunk_samples() if self.listeners.chunk_s is not None else n_samples
         parts: list[Block] = []
         done = 0
         while done < n_samples:
-            part = self.device.read(min(chunk, n_samples - done))
+            with self._gap_goes_to_disk():
+                part = self.device.read(min(chunk, n_samples - done))
             self._write(part)
-            self.player.on_block(phase, part, done / part.sample_rate_hz)
+            self.listeners.on_block(phase, part, done / part.sample_rate_hz)
             parts.append(part)
             done += part.n_samples
         return concat_blocks(parts)
 
+    @contextlib.contextmanager
+    def _gap_goes_to_disk(self) -> Iterator[None]:
+        """Przerwa w lacznosci ma zostac w zapisie jako braki, zanim zajmie sie nia petla."""
+        try:
+            yield
+        except RecordingInterrupted as stop:
+            if stop.gap.n_samples:
+                self._write(stop.gap)
+            if self.writer is not None:
+                self.writer.write_event(
+                    {
+                        "type": "interruption",
+                        "t_s": stop.gap.t0_s,
+                        "duration_s": stop.gap.n_samples / stop.gap.sample_rate_hz,
+                        "reason": stop.reason,
+                    }
+                )
+            self.listeners.on_interruption(stop.gap, stop.reason)
+            raise
+
     def _chunk_samples(self) -> int:
-        seconds = self.player.chunk_s if self.player is not None else 1.0
+        seconds = self.listeners.chunk_s if self.listeners.chunk_s is not None else 1.0
         return max(1, int(round(seconds * self.config.turn.sample_rate_hz)))
 
     def _wait_for_plan(
@@ -182,6 +228,7 @@ class ExperimentRunner:
         while (plan := source()) is None:
             if self._stop_requested:
                 raise JamFinished
+            self.listeners.on_waiting()
             extra = self._read_and_write("baseline", self._chunk_samples())
             self._guard_environment(extra)
             baseline = concat_blocks([baseline, extra]).tail(keep)
@@ -194,6 +241,16 @@ class ExperimentRunner:
                 f"temperatura podloza {temp:.1f}°C przekroczyla limit "
                 f"{self.max_temperature_c:.1f}°C: przerywam, zeby nie uszkodzic grzybni"
             )
+
+    def _next_plan(self) -> TurnPlan:
+        if self.selector is not None:
+            return self.selector.next_turn()
+        return TurnPlan(
+            index=self.turn_index,
+            rhythm=Rhythm.from_string("cisza", "." * self.config.stimulus.slots),
+            agent="none",
+            kind="silence",
+        )
 
     # -- jedna tura --------------------------------------------------------
     def run_turn(
@@ -209,21 +266,15 @@ class ExperimentRunner:
         rytm. `None` znaczy, ze grajacy jeszcze sie zastanawia.
         """
         cfg = self.config
+        self._plan_in_progress = plan
         if plan_source is not None:
+            self.listeners.on_turn_start(self.turn_index, None)
             quiet, _ = self._read_phase("baseline")
             self._guard_environment(quiet)
             plan, baseline = self._wait_for_plan(plan_source, quiet)
         elif plan is None:
-            plan = (
-                self.selector.next_turn()
-                if self.selector is not None
-                else TurnPlan(
-                    index=self.turn_index,
-                    rhythm=Rhythm.from_string("cisza", "." * self.config.stimulus.slots),
-                    agent="none",
-                    kind="silence",
-                )
-            )
+            plan = self._next_plan()
+        self._plan_in_progress = plan
         self._emit(
             "turn_start",
             {
@@ -235,21 +286,21 @@ class ExperimentRunner:
         )
 
         if plan_source is None:
+            self.listeners.on_turn_start(self.turn_index, plan)
             baseline, _ = self._read_phase("baseline")
             self._guard_environment(baseline)
         b_bounds = _bounds(baseline)
 
-        event = self.device.stimulate(plan.rhythm, cfg.stimulus)
+        with self._gap_goes_to_disk():
+            event = self.device.stimulate(plan.rhythm, cfg.stimulus)
         if self.writer is not None:
             self.writer.write_event(event)
-        if self.player is not None:
-            self.player.on_rhythm(plan.rhythm)
+        self.listeners.on_rhythm(plan)
 
         stim_block, s_bounds = self._read_phase("stimulus")
         listen, l_bounds = self._read_phase("listen")
         self._guard_environment(listen)
-        if self.player is not None:
-            self.player.on_response(listen)
+        self.listeners.on_response(listen, plan.rhythm)
         rest, r_bounds = self._read_phase("rest")
 
         rate = cfg.turn.sample_rate_hz
@@ -257,15 +308,13 @@ class ExperimentRunner:
         guard = int(round(cfg.analysis.guard_s * rate))
         guard = min(guard, max(0, listen.n_samples - 2))
         responses: dict[str, float] = {}
-        responses_z: dict[str, float] = {}
         for i, ch in enumerate(cfg.channels):
             before = analysis.window_metric(baseline.samples[i], rate, metric, cfg.analysis)
             after = analysis.window_metric(listen.samples[i][guard:], rate, metric, cfg.analysis)
             value = float(after - before)
             responses[ch.name] = value
-            self.standardizer.add(ch.name, value, is_silence=plan.rhythm.is_silence)
-            responses_z[ch.name] = self.standardizer.z(ch.name, value)
-
+        ignored = [ch.name for ch in cfg.channels if self.is_broken(ch.name)]
+        responses_z = self._standardize(responses, ignored, plan)
         reward = self._reward(responses_z)
 
         record = TurnRecord(
@@ -285,6 +334,7 @@ class ExperimentRunner:
                 "rest": [r_bounds[0], r_bounds[1]],
             },
             responses=responses,
+            ignored=ignored,
             temperature_c=float(listen.temperature_c),
             humidity_pct=float(listen.humidity_pct),
         )
@@ -304,6 +354,8 @@ class ExperimentRunner:
         )
         self.outcomes.append(outcome)
         self.turn_index += 1
+        self._plan_in_progress = None
+        self.listeners.on_turn_end(outcome, baseline, listen)
         self._emit(
             "turn_end",
             {
@@ -315,6 +367,17 @@ class ExperimentRunner:
             },
         )
         return outcome
+
+    def _standardize(
+        self, responses: Mapping[str, float], ignored: Sequence[str], plan: TurnPlan
+    ) -> dict[str, float]:
+        """Odpowiedzi w odchyleniach od ciszy; kanaly z awaria daja NaN."""
+        out = dict.fromkeys(responses, float("nan"))
+        for name, value in responses.items():
+            if name not in ignored:
+                self.standardizer.add(name, value, is_silence=plan.rhythm.is_silence)
+                out[name] = self.standardizer.z(name, value)
+        return out
 
     def _reward(self, responses_z: dict[str, float]) -> float:
         """Nagroda dla agenta: z-score jednego pudelka albo zbiorczo z grupy."""
@@ -351,56 +414,134 @@ class ExperimentRunner:
             raise ValueError("liczba tur nie moze byc ujemna")
         out: list[TurnOutcome] = []
         with _graceful_stop(self):
-            for _ in range(n_turns):
-                if self._stop_requested:
-                    break
-                out.append(self.run_turn(day=day))
+            while len(out) < n_turns and not self._stop_requested:
+                outcome = self._attempt_turn(day=day)
+                if outcome is not None:
+                    out.append(outcome)
         return out
 
     def play(
-        self, plan_source: Callable[[], TurnPlan | None], *, max_turns: int | None = None
+        self,
+        plan_source: Callable[[], TurnPlan | None],
+        *,
+        day: int = 1,
+        max_turns: int | None = None,
     ) -> list[TurnOutcome]:
         """Jam session: rytm kazdej tury podaje grajacy, az skonczy albo minie limit."""
         out: list[TurnOutcome] = []
         with _graceful_stop(self), contextlib.suppress(JamFinished):
             while not self._stop_requested and (max_turns is None or len(out) < max_turns):
-                out.append(self.run_turn(plan_source=plan_source))
+                outcome = self._attempt_turn(day=day, plan_source=plan_source)
+                if outcome is not None:
+                    out.append(outcome)
         return out
+
+    def _attempt_turn(
+        self, *, day: int, plan_source: Callable[[], TurnPlan | None] | None = None
+    ) -> TurnOutcome | None:
+        """Jedna proba tury. None = tura przepadla i trzeba ja powtorzyc.
+
+        Tura z dziura w srodku nie nadaje sie do porownan, wiec po przerwie w
+        zapisie gramy ten sam rytm od poczatku.
+        """
+        plan = self._plan_in_progress
+        try:
+            if plan is not None:
+                return self.run_turn(plan, day=day)
+            return self.run_turn(day=day, plan_source=plan_source)
+        except RecordingInterrupted:
+            return None
+        except SafetyError:
+            if not self.pause_when_hot:
+                raise
+            self._cool_down()
+            return None
+
+    def _cool_down(self) -> None:
+        """Zapisuj bez bodzcow, az podloze ostygnie o stopien ponizej limitu."""
+        with contextlib.suppress(RecordingInterrupted), self._gap_goes_to_disk():
+            self.device.silence()
+        while not self._stop_requested:
+            try:
+                block = self._read_and_write("rest", self._chunk_samples())
+            except RecordingInterrupted:
+                continue
+            if not block.temperature_c > self.max_temperature_c - 1.0:
+                return
 
     def run_days(self, turns_per_day: int, days: int, *, gap_s: float = 0.0) -> list[TurnOutcome]:
-        """Kilka dni pomiarow pod rzad, z przerwa miedzy dniami."""
+        """Kilka dni pomiarow pod rzad, z przerwa miedzy dniami.
+
+        Po `restore` zaczyna tam, gdzie poprzedni zapis sie urwal.
+        """
         out: list[TurnOutcome] = []
+        done = Counter(t.day for t in self._restored)
+        waited_s = 0.0
+        if self._restored and isinstance(self.device, ResilientDevice):
+            waited_s = max(0.0, self.device.clock_s - self._restored[-1].t_end_s)
         for day in range(1, days + 1):
-            out.extend(self.run(turns_per_day, day=day))
+            left = turns_per_day - done[day]
+            if left > 0:
+                out.extend(self.run(left, day=day))
+                waited_s = 0.0
             if self._stop_requested:
                 break
-            if day < days:
-                self._idle(gap_s)
+            if day < days and done[day + 1] == 0:
+                self._idle(gap_s - waited_s)
         return out
 
+    def restore(self, turns: Sequence[TurnRecord], *, planned: bool = True) -> None:
+        """Odtworz stan po wczesniejszych turach tej samej sesji.
+
+        Wybor rytmow jest powtarzalny, wiec wystarczy przejsc te same tury
+        jeszcze raz: AI i losowanie trafia dokladnie w miejsce, w ktorym byly.
+        Przy jam session (`planned=False`) rytmy podawal czlowiek, wiec
+        bierzemy je z zapisu.
+        """
+        for turn in turns:
+            if planned:
+                plan = self._next_plan()
+            else:
+                rhythm = Rhythm.from_string(turn.rhythm_name, turn.pattern)
+                kind = "silence" if rhythm.is_silence else "human"
+                plan = TurnPlan(index=turn.index, rhythm=rhythm, agent=turn.agent, kind=kind)
+            if plan.rhythm.as_string() != turn.pattern:
+                raise ValueError(
+                    f"tura {turn.index} grala {turn.pattern}, a z tymi ustawieniami wypada "
+                    f"{plan.rhythm.as_string()}: wznow sesje z tymi samymi opcjami co poprzednio"
+                )
+            responses_z = self._standardize(turn.responses, turn.ignored, plan)
+            if self.selector is not None:
+                self.selector.observe(plan, self._reward(responses_z))
+            self.turn_index = turn.index + 1
+        self._restored = list(turns)
+
     def _idle(self, seconds: float) -> None:
-        if seconds <= 0:
-            return
-        if isinstance(self.device, SimulatedMycelium) and not self.device.realtime:
-            self.device.advance(seconds)
-            return
         # Prawdziwy uklad nadaje bez przerwy. Gdybysmy go nie czytali, bufor
         # portu by sie przepelnil i nastepna tura zaczelaby sie od starych danych.
-        self.listen_only(seconds)
+        if seconds > 0 and not self.device.fast_forward(seconds):
+            self.listen_only(seconds)
 
     def listen_only(self, duration_s: float, *, chunk_s: float = 60.0) -> int:
-        """Etap 2: nasluch bez bodzcow. Zwraca liczbe zapisanych probek."""
+        """Etap 2: nasluch bez bodzcow. Zwraca liczbe zapisanych probek.
+
+        Przerwa w lacznosci liczy sie do czasu nasluchu, ale nie do probek.
+        """
         rate = self.config.turn.sample_rate_hz
         remaining = int(round(duration_s * rate))
         chunk = max(1, int(round(chunk_s * rate)))
         written = 0
         with _graceful_stop(self):
             while remaining > 0 and not self._stop_requested:
-                n = min(chunk, remaining)
-                block = self._read_and_write("rest", n)
-                self._guard_environment(block)
+                try:
+                    block = self._read_and_write("rest", min(chunk, remaining))
+                except RecordingInterrupted as stop:
+                    remaining -= stop.gap.n_samples
+                    continue
+                if not self.pause_when_hot:
+                    self._guard_environment(block)
                 written += block.n_samples
-                remaining -= n
+                remaining -= block.n_samples
                 self._emit("listen_progress", {"written": written, "remaining": remaining})
         return written
 
@@ -475,7 +616,12 @@ def simulate_experiment(
     selector = RhythmSelector(
         library(size=library_size, seed=seed, slots=cfg.stimulus.slots), cfg.ai
     )
-    with device, SessionWriter(out_dir, cfg, device=device.describe(), compress=compress) as w:
+    with (
+        device,
+        SessionWriter(
+            out_dir, cfg, device=device.describe(), compress=compress, overwrite=True
+        ) as w,
+    ):
         runner = ExperimentRunner(cfg, device, w, selector, progress=progress)
         runner.run_days(turns_per_day, days, gap_s=3600.0 * 20)
         w.meta["runner_summary"] = runner.summary()

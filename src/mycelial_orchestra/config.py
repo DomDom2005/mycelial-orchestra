@@ -164,6 +164,34 @@ class AIConfig:
 
 
 @dataclass(frozen=True, slots=True)
+class GuardConfig:
+    """Progi straznika eksperymentu (patrz `guard.py`)."""
+
+    #: odchylenie od zera, przy ktorym wejscie uznajemy za nasycone (wolty)
+    saturation_v: float = 0.25
+    #: szum z sekundy na sekunde, ponizej ktorego nigdy nie alarmujemy (mV)
+    noise_floor_mv: float = 1.0
+    #: ile razy szum musi przekroczyc zwykly poziom tego kanalu
+    noise_factor: float = 8.0
+    #: nagly skok poziomu, ktorego grzybnia nie zrobi, a poruszona igla tak (mV)
+    jump_mv: float = 30.0
+    #: o ile punktow procentowych moze spasc wilgotnosc, zanim ostrzezemy
+    humidity_drop_pct: float = 12.0
+    temperature_warn_c: float = 26.0
+    #: co ile godzin wyslac "wszystko gra"; 0 wylacza
+    heartbeat_h: float = 12.0
+    #: co ile godzin przypominac o problemie, ktory nadal trwa
+    remind_h: float = 6.0
+
+    def __post_init__(self) -> None:
+        for name in ("saturation_v", "noise_floor_mv", "noise_factor", "jump_mv"):
+            if getattr(self, name) <= 0:
+                raise ConfigError(f"guard.{name} musi byc dodatnie")
+        if self.heartbeat_h < 0 or self.remind_h <= 0:
+            raise ConfigError("guard.heartbeat_h i guard.remind_h nie moga byc ujemne")
+
+
+@dataclass(frozen=True, slots=True)
 class SonifyConfig:
     speedup: float = 30.0
     scale: str = "pentatonic_minor"
@@ -183,6 +211,7 @@ class ExperimentConfig:
     analysis: AnalysisConfig = field(default_factory=AnalysisConfig)
     ai: AIConfig = field(default_factory=AIConfig)
     sonify: SonifyConfig = field(default_factory=SonifyConfig)
+    guard: GuardConfig = field(default_factory=GuardConfig)
 
     def __post_init__(self) -> None:
         if not self.channels:
@@ -274,6 +303,7 @@ class ExperimentConfig:
             "analysis": _as_dict(self.analysis),
             "ai": _as_dict(self.ai),
             "sonify": _as_dict(self.sonify),
+            "guard": _as_dict(self.guard),
         }
 
 
@@ -318,6 +348,7 @@ def config_from_dict(data: dict[str, Any]) -> ExperimentConfig:
         analysis=_build(AnalysisConfig, data, "analysis"),
         ai=_build(AIConfig, data, "ai"),
         sonify=_build(SonifyConfig, data, "sonify"),
+        guard=_build(GuardConfig, data, "guard"),
     )
 
 

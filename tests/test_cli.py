@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from mycelial_orchestra.cli import build_parser, main
+from mycelial_orchestra.notify import NotifySettings, PhoneNotifier, load_settings
 from mycelial_orchestra.recording import Session, load_session
 
 
@@ -28,6 +30,9 @@ def test_pomoc_wymienia_wszystkie_polecenia() -> None:
         "power",
         "doctor",
         "sessions",
+        "panel",
+        "ear",
+        "notify",
     }
 
 
@@ -170,3 +175,97 @@ def test_pierwszy_uklad_z_koszyka_1(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert main(["analyze", str(out), "--quality", "--permutations", "50"]) == 0
     assert "opornik" in capsys.readouterr().out
     assert main(["sonify", str(out), "--only-live", "--out", str(tmp_path / "muzyka")]) == 0
+
+
+# ----------------------------------------------- panel, ucho, powiadomienia ---
+def test_panel_gra_i_zapisuje(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = tmp_path / "panel"
+    code = main(
+        f"panel --simulate --local --no-browser --panel-port 0 --speed 6000 "
+        f"--turn-scale 0.05 --turns 3 --out {out}".split()
+    )
+    assert code == 0
+    assert "Panel: http://127.0.0.1:" in capsys.readouterr().out
+    assert len(load_session(out).turns) == 3
+
+
+def test_ucho_od_nagrania_do_raportu(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = tmp_path / "ucho"
+    ear = f"ear --simulate --rounds 4 --permutations 100 --out {out}"
+    assert main(ear.split()) == 0
+    assert (out / "ucho.md").exists()
+    capsys.readouterr()
+    assert main(["--json", *f"ear --session {out} --permutations 100".split()]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["tury"] == 16
+    assert {g["grupa"] for g in data["grupy"]} == {"live", "killed", "substrate"}
+
+
+def test_drugi_zapis_do_tego_samego_katalogu_wymaga_zgody(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "s"
+    command = ["listen", "--simulate", "--hours", "0.05", "--out", str(out)]
+    assert main(command) == 0
+    assert main(command) == 1
+    assert "--resume" in capsys.readouterr().err
+    longer = ["listen", "--simulate", "--hours", "0.1", "--out", str(out), "--resume"]
+    assert main(longer) == 0
+    assert load_session(out).n_samples == pytest.approx(360, abs=2)
+
+
+def test_run_wznawia_reszte_tur(tmp_path: Path) -> None:
+    out = tmp_path / "s"
+    base = f"run --simulate --turn-scale 0.05 --days 1 --out {out} --resume --turns"
+    assert main([*base.split(), "3"]) == 0
+    assert main([*base.split(), "7"]) == 0
+    assert [t.index for t in load_session(out).turns] == list(range(7))
+
+
+def test_awarie_z_linii_polecen_trafiaja_do_zdarzen(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = tmp_path / "s"
+    command = f"listen --simulate --hours 3 --out {out} --fault electrode:live2@1"
+    assert main([*command.split(), "--fault", "disconnect@2+0.2"]) == 0
+    keys = [e["key"] for e in load_session(out).events if e["type"] == "alert"]
+    assert keys == ["electrode:live2", "connection", "connection", "status"]
+    assert "elektroda" in capsys.readouterr().out
+
+
+def test_nieznane_pudelko_w_awarii_to_blad(tmp_path: Path) -> None:
+    command = f"listen --simulate --hours 1 --out {tmp_path / 's'} --fault electrode:brak@1"
+    assert main(command.split()) == 1
+    assert not (tmp_path / "s").exists()
+
+
+def test_powiadomienia_wymagaja_ustawienia(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    command = f"listen --simulate --hours 0.05 --notify --out {tmp_path / 's'}"
+    assert main(command.split()) == 1
+    assert "myco notify" in capsys.readouterr().err
+
+
+def test_notify_ustawia_i_wylacza(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sent: list[dict[str, Any]] = []
+
+    def fake_init(self: PhoneNotifier, settings: NotifySettings) -> None:
+        original(self, settings, post=lambda url, payload: sent.append(payload))
+
+    original = PhoneNotifier.__init__
+    monkeypatch.setattr(PhoneNotifier, "__init__", fake_init)
+    assert main(["notify"]) == 0
+    settings = load_settings()
+    assert settings is not None
+    assert settings.topic in capsys.readouterr().out
+    assert sent[0]["topic"] == settings.topic
+
+    command = f"listen --simulate --hours 0.05 --notify --out {tmp_path / 's'}"
+    assert main(command.split()) == 0
+    assert sent[-1]["title"] == "Pomiar zakończony"
+
+    assert main(["notify", "--off"]) == 0
+    assert load_settings() is None

@@ -19,6 +19,9 @@
 #include <Arduino.h>
 #include <Wire.h>
 
+#include <cmath>
+#include <cstdio>
+
 #include "protocol.h"
 
 #if MO_USE_WIFI

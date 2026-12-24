@@ -53,12 +53,18 @@ jobs:
   firmware-build:
     name: Budowa firmware (PlatformIO)
     runs-on: ubuntu-latest
-    continue-on-error: true  # zalezy od pobrania toolchainu Espressif
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            firmware/esp32/.pio
+          key: pio-${{ runner.os }}-${{ hashFiles('firmware/esp32/platformio.ini') }}
       - name: Instalacja PlatformIO
         run: pip install platformio
       - name: Kompilacja dla ESP32

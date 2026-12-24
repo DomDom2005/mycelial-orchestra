@@ -89,10 +89,16 @@ class BayesianLinearModel:
         return mu, float(np.sqrt(max(var, 0.0)))
 
     def sample_weights(self, rng: np.random.Generator) -> np.ndarray:
-        """Losuj wagi z rozkladu a posteriori (probkowanie Thompsona)."""
-        cov = self.covariance
-        cov = 0.5 * (cov + cov.T)  # symetryzacja po bledach numerycznych
-        return rng.multivariate_normal(self.mean, cov, method="eigh")
+        """Losuj wagi z rozkladu a posteriori (probkowanie Thompsona).
+
+        Uzywamy rozkladu Cholesky'ego, bo jest jednoznaczny. Wektory wlasne
+        (`eigh`) maja dowolny znak, wiec to samo ziarno dawaloby inne rytmy na
+        roznych procesorach i sesji nie daloby sie odtworzyc.
+        """
+        lower = np.linalg.cholesky(self.precision)  # precyzja = L L^T
+        z = rng.standard_normal(self.n_features)
+        # L^-T z ma kowariancje (L L^T)^-1, czyli kowariancje a posteriori
+        return self.mean + np.linalg.solve(lower.T, z)
 
     def weights_table(self) -> dict[str, float]:
         names = ALL_FEATURE_NAMES[: self.n_features]

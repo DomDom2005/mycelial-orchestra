@@ -157,9 +157,8 @@ class AIConfig:
     #: "max"    - najmocniej reagujace pudelko w danej turze.
     reward: Literal["mean", "median", "max"] = "mean"
     #: Nazwa jednego pudelka, pod ktore agent ma sie uczyc. Puste = wszystkie.
-    #: Cztery pudelka reaguja na co innego, wiec agent uczacy sie "sredniej"
-    #: ma z zalozenia mala przewage nad losowaniem; wskazanie jednego pudelka
-    #: daje duzo wyrazniejszy efekt (patrz README, etap 5).
+    #: Raport ocenia wtedy AI na tym samym pudelku. Na symulatorze przewaga nad
+    #: losowaniem jest w obu trybach podobna (patrz README).
     reward_channel: str = ""
     random_seed: int = 20270207
 

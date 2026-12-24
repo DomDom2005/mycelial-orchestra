@@ -9,6 +9,7 @@ import pytest
 
 from mycelial_orchestra.ai.agents import (
     ALL_FEATURE_NAMES,
+    Agent,
     BayesianLinearModel,
     RandomAgent,
     ThompsonAgent,
@@ -177,10 +178,19 @@ def test_cisza_nie_uczy_agenta() -> None:
 
 
 # ----------------------------------------------- czy uczenie naprawde dziala ---
-def _second_half_advantage(seed: int, n_turns: int = 150, **ai_kwargs: object) -> float:
-    """Przewaga AI nad losowaniem w drugiej polowie sesji, na symulatorze."""
+#: Ile niezaleznych przebiegow liczymy. Rozrzut miedzy przebiegami (ok. 1) jest
+#: rowny samemu efektowi, wiec szesc przebiegow to za malo na pewny wniosek.
+N_RUNS = 16
+
+
+def _second_half_advantage(seed: int, n_turns: int = 150) -> float:
+    """Przewaga AI nad losowaniem w drugiej polowie sesji, na symulatorze.
+
+    Ziarno zmienia i symulator, i agenta. Przy stalym ziarnie agenta wszystkie
+    przebiegi dziela te same losowania i ich srednia mierzy to jedno ziarno.
+    """
     base = default_config()
-    cfg = replace(base, ai=replace(base.ai, **ai_kwargs))  # type: ignore[arg-type]
+    cfg = replace(base, ai=replace(base.ai, random_seed=1000 + seed))
     device = SimulatedMycelium(cfg, seed=seed)
     selector = RhythmSelector(library(size=12, seed=7), cfg.ai)
     with device:
@@ -192,36 +202,58 @@ def _second_half_advantage(seed: int, n_turns: int = 150, **ai_kwargs: object) -
     return float(ai[half:].mean() - rnd[half:].mean())
 
 
+@pytest.fixture(scope="module")
+def advantages() -> np.ndarray:
+    return np.array([_second_half_advantage(seed) for seed in range(1, N_RUNS + 1)])
+
+
 @pytest.mark.slow
-def test_ai_wygrywa_z_losowaniem_gdy_uczy_sie_jednego_pudelka() -> None:
+def test_ai_wygrywa_z_losowaniem(advantages: np.ndarray) -> None:
     """Najwazniejszy test modulu AI.
 
     Agent ma w drugiej polowie sesji wybierac lepsze rytmy niz losowanie.
-    W pierwszej polowie moze byc gorszy, bo sprawdza rytmy, ktorych jeszcze nie
-    zna. Nagroda jest liczona z jednego pudelka (`reward_channel`), bo to jest
-    tryb zalecany na etap 5: kazde pudelko reaguje na co innego.
-
-    Pojedyncze ziarno moze wyjsc na minus, bo pomiar jest szumny, wiec
-    sprawdzamy srednia z kilku przebiegow i ile z nich wyszlo dodatnio.
+    Pojedynczy przebieg moze wyjsc na minus, wiec wymagamy, zeby srednia byla
+    dodatnia o wiecej niz dwa bledy standardowe.
     """
-    advantages = [_second_half_advantage(seed, reward_channel="live1") for seed in range(1, 7)]
-    assert float(np.mean(advantages)) > 0.5, f"przewaga AI: {advantages}"
-    assert sum(a > 0 for a in advantages) >= 5, f"przewaga AI: {advantages}"
+    standard_error = advantages.std(ddof=1) / np.sqrt(len(advantages))
+    assert advantages.mean() > 2 * standard_error, f"przewaga AI: {advantages}"
 
 
 @pytest.mark.slow
-def test_srednia_z_czterech_pudelek_oslabia_przewage_ai() -> None:
-    """Udokumentowane ograniczenie: jeden agent na cztery rozne pudelka.
+def test_swiezosc_i_zmeczenie_pomagaja_agentowi(
+    advantages: np.ndarray, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Bez cech kontekstowych agent nie widzi przyzwyczajenia i traci przewage."""
+    monkeypatch.setattr(Agent, "recency", lambda self, rhythm: 0.0)
+    monkeypatch.setattr(Agent, "fatigue", lambda self, rhythm: 0.0)
+    without = np.array([_second_half_advantage(seed) for seed in range(1, N_RUNS + 1)])
+    assert advantages.mean() > without.mean(), f"z cechami {advantages}, bez {without}"
 
-    Kazde pudelko reaguje na inne cechy rytmu, wiec agent maksymalizujacy
-    srednia ma mniejsze pole do popisu niz agent uczacy sie jednego pudelka.
-    Ten test pilnuje, zeby ten wniosek z README zostal prawda po zmianach w
-    kodzie, bo od niego zalezy zalecenie dla etapu 5.
+
+def test_losowanie_wag_nie_zalezy_od_bledow_zaokraglen() -> None:
+    """To samo ziarno ma dawac ten sam rytm na kazdym procesorze.
+
+    Rozne procesory roznia sie na ostatnich bitach. Rozklad na wektory wlasne
+    zamienial taka roznice w zupelnie inne wagi, a sesji nie dalo sie odtworzyc.
     """
-    seeds = range(1, 7)
-    one_box = float(np.mean([_second_half_advantage(s, reward_channel="live1") for s in seeds]))
-    pooled = float(np.mean([_second_half_advantage(s) for s in seeds]))
-    assert one_box > pooled
+    exact, rounded = BayesianLinearModel(), BayesianLinearModel()
+    noise = np.random.default_rng(0).normal(scale=1e-14, size=exact.precision.shape)
+    rounded.precision = rounded.precision + noise + noise.T
+    np.testing.assert_allclose(
+        exact.sample_weights(np.random.default_rng(1)),
+        rounded.sample_weights(np.random.default_rng(1)),
+        atol=1e-9,
+    )
+
+
+def test_losowane_wagi_maja_rozklad_a_posteriori() -> None:
+    rng = np.random.default_rng(3)
+    model = BayesianLinearModel()
+    for _ in range(40):
+        model.update(rng.normal(size=model.n_features), float(rng.normal()))
+    samples = np.array([model.sample_weights(rng) for _ in range(20_000)])
+    np.testing.assert_allclose(samples.mean(axis=0), model.mean, atol=0.01)
+    np.testing.assert_allclose(np.cov(samples.T), model.covariance, atol=0.003)
 
 
 @pytest.mark.slow

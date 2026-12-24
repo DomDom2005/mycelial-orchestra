@@ -507,7 +507,7 @@ def build_parser() -> argparse.ArgumentParser:
         )
         p.add_argument(
             "--reward-channel",
-            help="ucz AI pod jedno pudelko, np. live1 (zalecane na etap 5, patrz README)",
+            help="ucz AI pod jedno pudelko, np. live1 (domyslnie: srednia z zywych)",
         )
 
     p = sub.add_parser("selftest", help="sprawdz caly lancuch bez sprzetu")

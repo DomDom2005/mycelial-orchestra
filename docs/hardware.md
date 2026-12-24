@@ -1,7 +1,7 @@
 # Układ: co z czym połączyć
 
 Ten dokument opisuje jedno pudełko i całość ośmiu. Zanim cokolwiek podłączysz
-do żywej grzybni, przeczytaj sekcję „Bezpieczeństwo elektryczne" w README.
+do żywej grzybni, przeczytaj sekcję [Bezpieczeństwo elektryczne](../README.pl.md#bezpieczeństwo-elektryczne).
 
 ## Zasada
 

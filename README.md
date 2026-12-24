@@ -170,10 +170,11 @@ albo z linii poleceń: `myco run --reward-channel live1 ...`. Raport oceni wtedy
 kryterium 3 właśnie na tym pudełku — porównywanie na pudełkach, których agent
 nie optymalizował, zaniżałoby wynik.
 
-Na symulatorze (6 przebiegów po 150 tur, ziarna 1–6) przewaga w drugiej połowie
-sesji wynosi wtedy średnio +1,9 odchylenia, wobec +0,2 przy uśrednianiu po
+Na symulatorze (8 przebiegów po 150 tur, ziarna 1–8) przewaga w drugiej połowie
+sesji wynosi wtedy średnio +2,0 odchylenia, wobec +0,2 przy uśrednianiu po
 czterech pudełkach. Pojedynczy przebieg potrafi wyjść na minus — pomiar jest
-szumny, więc liczy się średnia z kilku. Oba testy są w `tests/test_ai.py` i pilnują, żeby ten
+szumny, więc liczy się średnia z kilku. Dokładne liczby zależą też od wersji
+numpy, więc testy sprawdzają wniosek, a nie konkretne wartości. Oba testy są w `tests/test_ai.py` i pilnują, żeby ten
 wniosek został prawdą po zmianach w kodzie.
 
 Porównanie z losowaniem jest przeplatane co drugą turę, a nie rozdzielone na

@@ -393,6 +393,7 @@ class PanelHub(Listener):
             "pattern": rhythm.as_string(),
             "levels": rhythm.levels_text,
             "tones": rhythm.tones_text,
+            "step": round(phrase.step_s(self.config.stimulus.slots), 4),
         }
 
     def _chosen_phrase(self, name: str) -> Phrase:

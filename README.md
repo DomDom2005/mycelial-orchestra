@@ -168,8 +168,9 @@ myco panel --simulate            # everything below works in the browser
 A phrase lasts up to 30 seconds and ends after two seconds of silence, so you do
 not have to touch the computer while playing. The program shows what it heard:
 the notes, the key and the pulses it will send. "Posłuchaj" plays it back,
-"Zagraj to grzybni" sends it. MIDI in the browser needs Chrome or Edge. The
-microphone and MIDI work only on the computer that runs the program, because
+"Zagraj to grzybni" sends it. MIDI works in Chrome, Edge and other
+Chromium-based browsers. If the browser blocks it, allow it with the icon next to
+the address bar. The microphone and MIDI work only on the computer that runs the program, because
 browsers do not give them to pages opened over plain HTTP; on a phone, record
 with any voice recorder and upload the file.
 
@@ -205,8 +206,8 @@ myco run --port COM3 --phrases phrases --turns 36 --days 3 --out data/my-music
 ```
 
 On the simulator, with ten made-up phrases and 150 turns, the AI's choices beat
-random ones by 0.45 standard deviations in the second half (40 runs, standard
-error 0.10; one run in five was negative). That is less than with the ready-made
+random ones by 0.41 standard deviations in the second half (60 runs, standard
+error 0.04; one run in twenty was negative). That is less than with the ready-made
 rhythms. More varied phrases give it more to choose from.
 
 **In the terminal:**
@@ -355,7 +356,9 @@ also 120 seconds.
    `spike_rate`, `spike_amplitude` and `range` are also available.
 4. Response of a turn = (after) − (before), expressed in standard deviations of
    the **silent** turns of the same channel. Every fifth turn is silent precisely
-   to provide this reference.
+   to provide this reference. The first few silent turns can come out almost
+   identical by chance, which would make an ordinary response look huge, so early
+   on the spread of all turns counts too. Its weight falls with every silent turn.
 5. Groups are compared with a permutation test with Benjamini–Hochberg
    correction, together with Cliff's delta and a bootstrap confidence interval.
 
@@ -380,23 +383,22 @@ added:
 
 Without these two features the agent plays the best rhythm over and over and the
 mycelium gets used to it. On the simulator (60 runs of 150 turns) the advantage
-over random choice then drops from +0.99 to +0.21 standard deviations.
+over random choice then drops from +0.52 standard deviations to zero.
 
 Rewards are scaled by the median and MAD and then clipped to ±4. Responses have a
-heavy tail (a single turn can give a z-score of several dozen), so without this
-step the model would learn mainly from outliers.
+heavy tail, so without this step the model would learn mainly from outliers.
 
 **How much it gives.** In the second half of a session on the simulator, the
-rhythms chosen by the AI evoke a response stronger than random ones by 0.99
-standard deviations on average (standard error 0.13). About one run in seven
-comes out negative, so a single session settles nothing. This is a result of the
+rhythms chosen by the AI evoke a response stronger than random ones by 0.52
+standard deviations on average (60 runs, standard error 0.04). About one run in
+twenty comes out negative, so a single session settles nothing. This is a result of the
 simulator, not of the mycelium.
 
 By default the agent maximizes the mean over the boxes with living mycelium. You
 can train it on a single box: `reward_channel = "live1"` in the `[ai]` section or
 `myco run --reward-channel live1`. The report then judges criterion 3 on the same
-box. The advantage is similar (+1.03, standard error 0.19) and the results vary
-more.
+box. The advantage is similar (+0.65, standard error 0.08) but the results vary
+more: one run in five comes out negative.
 
 The comparison with random choice alternates every other turn instead of using
 separate days, because otherwise the time of day or the age of the sample could

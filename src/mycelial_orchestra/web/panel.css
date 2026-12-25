@@ -176,8 +176,8 @@ dialog img { display: block; margin: 16px auto; border-radius: 8px; background: 
 @media (max-width: 1000px) {
   main { grid-template-columns: minmax(0, 1fr); }
   .wide, .side { display: contents; }
-  .pad, .ear { order: 1; }
-  .stage { order: 2; }
+  .stage { order: 1; }
+  .pad, .ear { order: 2; }
   .turns { order: 3; }
   .charts { order: 4; }
   .log { order: 5; }

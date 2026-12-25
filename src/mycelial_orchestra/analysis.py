@@ -346,22 +346,60 @@ def _phase(
     return session.times_s[mask], session.signals[idx][mask]
 
 
+#: Ile tur z cisza wazy tyle, co wszystkie pozostale tury razem.
+SILENCE_PRIOR = 3
+
+
+def _spread(values: np.ndarray) -> float:
+    """Odchylenie standardowe; pojedynczy skok elektrody nie moze go rozdmuchac."""
+    if values.size < 2:
+        return 0.0
+    if values.size >= 8:
+        middle = float(np.median(values))
+        mad = float(1.4826 * np.median(np.abs(values - middle)))
+        if mad > 0:
+            values = np.clip(values, middle - 5 * mad, middle + 5 * mad)
+    return float(np.std(values, ddof=1))
+
+
+def silence_reference(silence: Sequence[float], everything: Sequence[float]) -> tuple[float, float]:
+    """Srodek i rozrzut, wzgledem ktorych oceniamy odpowiedzi jednego kanalu.
+
+    Punktem odniesienia sa tury z cisza. Trzy takie tury moga jednak przypadkiem
+    wypasc prawie tak samo, a wtedy zwykla odpowiedz wygladalaby na ogromna.
+    Dlatego na poczatku liczy sie tez rozrzut wszystkich tur (`everything`,
+    lacznie z cisza), a z kazda kolejna cisza jego waga maleje. Gdy danych jest
+    za malo, srodek i rozrzut to NaN.
+    """
+    every = np.asarray(everything, dtype=float)
+    every = every[np.isfinite(every)]
+    if every.size < 2:
+        return float("nan"), float("nan")
+    quiet = np.asarray(silence, dtype=float)
+    quiet = quiet[np.isfinite(quiet)]
+    weight = quiet.size / (quiet.size + SILENCE_PRIOR)
+    middle = float(np.median(every))
+    spread = _spread(every)
+    if quiet.size:
+        middle += weight * (float(np.median(quiet)) - middle)
+    if quiet.size > 1:
+        spread = float(np.sqrt((1 - weight) * spread**2 + weight * _spread(quiet) ** 2))
+    return middle, spread
+
+
 def _add_z_scores(table: ResponseTable) -> None:
     """Standaryzuj odpowiedzi w obrebie kanalu, uzywajac tur z cisza jako odniesienia."""
     for channel in table.channels():
         rows = [r for r in table.rows if r.channel == channel]
         silence = [r.response for r in rows if set(r.pattern) == {"."}]
-        reference = silence if len(silence) >= 3 else [r.response for r in rows]
-        ref = np.asarray(reference, dtype=float)
-        ref = ref[np.isfinite(ref)]
-        if ref.size < 2:
+        middle, spread = silence_reference(silence, [r.response for r in rows])
+        if not np.isfinite(middle):
             continue
-        mu = float(np.median(ref))
-        sd = float(1.4826 * np.median(np.abs(ref - mu)))
-        if sd <= 0:
-            sd = float(np.std(ref)) or 1.0
         for r in rows:
-            r.z_score = float((r.response - mu) / sd) if np.isfinite(r.response) else float("nan")
+            if np.isfinite(r.response):
+                r.z_score = float((r.response - middle) / (spread or 1.0))
+            else:
+                r.z_score = float("nan")
 
 
 # -------------------------------------------------------- porownania grup ---

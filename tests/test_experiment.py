@@ -32,6 +32,39 @@ def test_standaryzacja_uzywa_tur_z_cisza() -> None:
     assert std.z("live1", 5.0) > 3.0
 
 
+def test_trzy_podobne_cisze_nie_rozdmuchuja_ocen() -> None:
+    """Prawdziwa sesja z panelu: po trzeciej ciszy oceny skakaly z +-1 do +10."""
+    live2 = [3.9, 2.9, 6.3, 5.4, 0.1, 2.7, 6.9, 3.3, -0.78, 2.3, 1.2, 2.4, -0.65]
+    std = OnlineStandardizer()
+    for i, value in enumerate(live2):
+        std.add("live2", value, is_silence=i in (8, 12))
+    before = std.z("live2", 4.0)
+    std.add("live2", -0.7, is_silence=True)
+    after = std.z("live2", 4.0)
+    assert 0 < after < 3
+    assert abs(after - before) < 1
+
+
+def test_z_czasem_licza_sie_glownie_cisze() -> None:
+    std = OnlineStandardizer()
+    rng = np.random.default_rng(5)
+    for _ in range(60):
+        std.add("live1", float(rng.normal(0.0, 1.0)), is_silence=True)
+        std.add("live1", float(rng.normal(8.0, 4.0)), is_silence=False)
+    assert std.z("live1", 0.0) == pytest.approx(0.0, abs=0.6)
+    assert std.z("live1", 8.0) > 4.0
+
+
+def test_jeden_skok_elektrody_nie_tlumi_pozostalych_ocen() -> None:
+    std = OnlineStandardizer()
+    rng = np.random.default_rng(6)
+    for i in range(30):
+        std.add("live1", float(rng.normal()), is_silence=i % 5 == 0)
+    before = std.z("live1", 5.0)
+    std.add("live1", 500.0, is_silence=False)
+    assert std.z("live1", 5.0) > 0.7 * before
+
+
 def test_standaryzacja_radzi_sobie_bez_danych() -> None:
     std = OnlineStandardizer()
     assert np.isnan(std.z("live1", 1.0))

@@ -6,7 +6,8 @@ Polecenia:
 * ``myco demo``       - caly eksperyment na symulatorze: dane, raport, muzyka
 * ``myco listen``     - etap 2: nasluch bez bodzcow
 * ``myco panel``      - panel w przegladarce: wykresy, grzybnia, rytm z telefonu
-* ``myco play``       - jam session w terminalu: ty podajesz rytm, grzybnia odpowiada
+* ``myco play``       - jam session w terminalu: grasz na instrumencie, grzybnia odpowiada
+* ``myco phrase``     - co program slyszy w nagraniu gitary albo pianina
 * ``myco run``        - etap 4-6: tury z rytmem, AI i kontrolami
 * ``myco ear``        - grzybowe ucho: czy z odpowiedzi da sie odgadnac rytm
 * ``myco notify``     - powiadomienia straznika na telefon
@@ -37,7 +38,7 @@ import numpy as np
 
 from . import analysis, drift, report, sonify
 from .ai.selector import RhythmSelector
-from .config import ExperimentConfig, default_config, load_config
+from .config import TAP_SLOTS, ExperimentConfig, default_config, load_config
 from .devices.base import Device
 from .devices.esp32 import ESP32Device
 from .devices.resilient import ResilientDevice
@@ -45,6 +46,15 @@ from .devices.simulator import Fault, SimulatedMycelium
 from .ear import EAR_RHYTHMS, EarSelector, LiveEar, parse_ear_rhythms, write_ear_report
 from .experiment import ExperimentRunner, iter_turn_plans
 from .guard import Alert, Guard
+from .instruments import (
+    PhraseBook,
+    PhraseCapture,
+    describe,
+    hear_microphone,
+    hear_midi,
+    microphone_available,
+    open_midi_input,
+)
 from .listeners import Listener
 from .live import (
     KeyboardInput,
@@ -71,6 +81,7 @@ from .panel import (
     PanelSound,
     qr_terminal,
 )
+from .phrase import load_phrase, load_repertoire, repertoire_rhythms
 from .recording import SessionWriter, list_sessions, load_session
 from .rhythms import library
 from .stats import required_turns
@@ -390,11 +401,41 @@ def cmd_listen(args: argparse.Namespace) -> int:
     return 0
 
 
+def _for_music(cfg: ExperimentConfig) -> ExperimentConfig:
+    """Siatka na tyle gesta, zeby zmiescila sie na niej fraza."""
+    return replace(cfg, stimulus=cfg.stimulus.for_music())
+
+
+def _jam_selector(args: argparse.Namespace, cfg: ExperimentConfig) -> RhythmSelector:
+    """Gotowe rytmy na poczatek; zagrane frazy dochodza w trakcie i je zastepuja."""
+    ready = library(size=args.library, seed=args.seed, slots=TAP_SLOTS)
+    return RhythmSelector([r.tiled(cfg.stimulus.slots) for r in ready], cfg.ai)
+
+
+def _phrase_book(
+    args: argparse.Namespace, cfg: ExperimentConfig, selector: RhythmSelector, session: Path
+) -> PhraseBook:
+    """Repertuar: frazy z `--phrases` i te, ktore zapisano juz w tej sesji."""
+    book = PhraseBook(selector, slots=cfg.stimulus.slots, folder=session / "frazy")
+    if args.phrases:
+        for phrase in load_repertoire(args.phrases):
+            book.add(phrase)
+    return book
+
+
 def cmd_run(args: argparse.Namespace) -> int:
     """Etapy 4-6: tury z rytmem, AI na przemian z losowaniem."""
     cfg = _config(args)
+    if args.phrases:
+        cfg = _for_music(cfg)
+        rhythms = repertoire_rhythms(load_repertoire(args.phrases), cfg.stimulus.slots)
+        if len(rhythms) < 2:
+            raise ValueError("AI potrzebuje co najmniej dwoch fraz do wyboru")
+        print(f"AI wybiera sposrod {len(rhythms)} fraz: {', '.join(r.name for r in rhythms)}")
+    else:
+        rhythms = library(size=args.library, seed=args.seed, slots=cfg.stimulus.slots)
     selector = RhythmSelector(
-        library(size=args.library, seed=args.seed, slots=cfg.stimulus.slots),
+        rhythms,
         cfg.ai,
         silence_every=args.silence_every,
         probe_every=args.probe_every,
@@ -409,22 +450,49 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_play(args: argparse.Namespace) -> int:
-    """Jam session: rytm podaje czlowiek (albo AI na zyczenie), grzybnia odpowiada."""
-    cfg = _config(args)
+    """Jam session: gra czlowiek (albo AI na zyczenie), grzybnia odpowiada."""
+    cfg = _for_music(_config(args))
     slots = cfg.stimulus.slots
-    selector = RhythmSelector(library(size=args.library, seed=args.seed, slots=slots), cfg.ai)
-    source: ScriptedInput | KeyboardInput
+    selector = _jam_selector(args, cfg)
     if args.rhythms:
         entries = args.rhythms.split(",")
-        source = ScriptedInput(entries, selector, slots=slots)
         args.turns = min(args.turns or len(entries), len(entries))
     else:
-        source = KeyboardInput(selector, slots=slots)
+        if args.input == "auto":
+            args.input = "mic" if microphone_available() else "keys"
+        if args.input == "keys":
+            print("Gram bez instrumentu: rytm wystukasz klawiszem (gitara: --input mic, ")
+            print("pianino: --input midi).")
         print(
             f"Tura trwa {cfg.turn.total_s / 60:.0f} min: cisza, rytm, sluchanie, przerwa. "
-            "Rytm podajesz w fazie ciszy, Ctrl+C konczy po biezacej turze."
+            "Grasz w fazie ciszy, Ctrl+C konczy po biezacej turze."
         )
-    with _measurement(args, cfg, mode="play") as m:
+    with contextlib.ExitStack() as stack:
+        hear = None
+        if not args.rhythms and args.input == "midi":  # pragma: no cover - wymaga pianina
+            port = stack.enter_context(open_midi_input(args.midi_in))
+            print(f"Pianino: {port.name}")
+
+            def hear() -> Any:
+                return hear_midi(port)
+
+        elif not args.rhythms and args.input == "mic":  # pragma: no cover - wymaga mikrofonu
+            if not microphone_available():
+                raise RuntimeError(
+                    'nie widze mikrofonu. Potrzebny jest pakiet: pip install -e ".[live]"'
+                )
+            hear = hear_microphone
+        m = stack.enter_context(_measurement(args, cfg, mode="play"))
+        book = _phrase_book(args, cfg, selector, m.writer.path)
+        source: ScriptedInput | KeyboardInput
+        if args.rhythms:
+            source = ScriptedInput(entries, selector, slots=slots)
+        elif hear is None:
+            source = KeyboardInput(selector, slots=slots)
+        else:  # pragma: no cover - wymaga instrumentu
+            source = KeyboardInput(
+                selector, slots=slots, capture=PhraseCapture(book, hear), enter="zagraj fraze"
+            )
         runner = m.runner(selector)
         runner.restore(m.writer.earlier_turns, planned=False)
         runner.play(source, max_turns=args.turns)
@@ -434,18 +502,40 @@ def cmd_play(args: argparse.Namespace) -> int:
 
 
 def cmd_panel(args: argparse.Namespace) -> int:
-    """Jam session w przegladarce: rytmy z telefonu albo komputera, reszte gra program."""
-    cfg = _config(args)
-    selector = RhythmSelector(
-        library(size=args.library, seed=args.seed, slots=cfg.stimulus.slots), cfg.ai
-    )
+    """Jam session w przegladarce: frazy z instrumentu albo rytmy, reszte gra program."""
+    cfg = _for_music(_config(args))
+    selector = _jam_selector(args, cfg)
     with _measurement(args, cfg, mode="play") as m:
         assert m.hub is not None
+        m.hub.use_book(_phrase_book(args, cfg, selector, m.writer.path))
         runner = m.runner(selector)
         runner.restore(m.writer.earlier_turns, planned=False)
         runner.play(PanelInput(m.hub, selector), max_turns=args.turns)
         summary = m.writer.meta["runner_summary"] = runner.summary()
     _print(summary, args.json)
+    return 0
+
+
+def cmd_phrase(args: argparse.Namespace) -> int:
+    """Pokaz, co program slyszy w nagraniu, i zapisz fraze do repertuaru."""
+    cfg = _for_music(_config(args))
+    rows = []
+    for path in args.files:
+        phrase = load_phrase(path)
+        rows.append(phrase.to_dict())
+        if not args.json:
+            print(f"{path}\n{describe(phrase, cfg.stimulus.slots)}")
+        if args.save:
+            phrase.save(args.save)
+        if args.listen:
+            out = Path(args.listen) / f"{phrase.name}.wav"
+            sonify.to_wav(sonify.phrase_to_notes(phrase), out, cfg=cfg.sonify)
+            if not args.json:
+                print(f"  odsluch: {out}")
+    if args.json:
+        _print(rows, True)
+    elif args.save:
+        print(f"Zapisane w {args.save}. AI wybierze z nich: myco run --phrases {args.save}")
     return 0
 
 
@@ -692,6 +782,11 @@ def build_parser() -> argparse.ArgumentParser:
             help="ile razy szybciej plynie czas symulatora, np. 60 (tura w 20 s)",
         )
 
+    def add_phrases_option(p: argparse.ArgumentParser) -> None:
+        p.add_argument(
+            "--phrases", metavar="KATALOG", help="Twoje frazy (.wav, .mid, .json), z nich gra AI"
+        )
+
     def add_config_options(p: argparse.ArgumentParser) -> None:
         p.add_argument("--config", help="plik konfiguracyjny TOML")
         p.add_argument("--metric", choices=list(analysis.METRICS))
@@ -745,21 +840,30 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--days", type=int, default=1)
     p.add_argument("--gap-hours", type=float, default=0.0, help="przerwa miedzy dniami")
     p.add_argument("--library", type=int, default=16, help="ile rytmow w bibliotece")
+    add_phrases_option(p)
     p.add_argument("--silence-every", type=int, default=5)
     p.add_argument("--probe-every", type=int, default=7)
     add_session_options(p)
     add_panel_options(p)
     p.set_defaults(func=cmd_run)
 
-    p = sub.add_parser("play", help="jam session: ty grasz rytm, grzybnia odpowiada")
+    p = sub.add_parser("play", help="jam session: ty grasz, grzybnia odpowiada")
     add_config_options(p)
     add_device_options(p)
     add_sound_options(p)
     p.add_argument("--turns", type=int, help="ile tur (domyslnie az napiszesz `koniec`)")
     p.add_argument(
-        "--rhythms",
-        help="rytmy z listy zamiast z klawiatury, np. x..x..x.,ai,cisza",
+        "--input",
+        choices=["auto", "mic", "midi", "keys"],
+        default="auto",
+        help="na czym grasz: mikrofon (gitara), pianino MIDI albo klawisz komputera",
     )
+    p.add_argument("--midi-in", help="nazwa portu pianina (domyslnie pierwszy)")
+    p.add_argument(
+        "--rhythms",
+        help="kolejka z listy zamiast grania, np. x..x..x.,ai,cisza albo nazwy fraz",
+    )
+    add_phrases_option(p)
     p.add_argument("--library", type=int, default=16, help="z ilu rytmow wybiera AI")
     add_session_options(p)
     p.set_defaults(func=cmd_play)
@@ -771,8 +875,16 @@ def build_parser() -> argparse.ArgumentParser:
     add_session_options(p)
     add_panel_options(p, optional=False)
     p.add_argument("--turns", type=int, help="ile tur (domyslnie az klikniesz koniec)")
+    add_phrases_option(p)
     p.add_argument("--library", type=int, default=16, help="z ilu rytmow wybiera program")
     p.set_defaults(func=cmd_panel)
+
+    p = sub.add_parser("phrase", help="co program slyszy w nagraniu gitary albo pianina")
+    add_config_options(p)
+    p.add_argument("files", nargs="+", metavar="PLIK", help="nagranie .wav, .mid albo .json")
+    p.add_argument("--save", metavar="KATALOG", help="zapisz frazy do repertuaru dla AI")
+    p.add_argument("--listen", metavar="KATALOG", help="zapisz WAV z tym, co uslyszal program")
+    p.set_defaults(func=cmd_phrase)
 
     p = sub.add_parser("ear", help="grzybowe ucho: czy z odpowiedzi da sie odgadnac rytm")
     add_config_options(p)

@@ -322,6 +322,8 @@ class ExperimentRunner:
             day=day,
             rhythm_name=plan.rhythm.name,
             pattern=plan.rhythm.as_string(),
+            levels=event.levels,
+            tones=event.tones,
             agent=plan.agent,
             stimulus_mode=cfg.stimulus.mode,
             amplitude_v=event.amplitude_v,
@@ -502,7 +504,7 @@ class ExperimentRunner:
             if planned:
                 plan = self._next_plan()
             else:
-                rhythm = Rhythm.from_string(turn.rhythm_name, turn.pattern)
+                rhythm = Rhythm.from_string(turn.rhythm_name, turn.pattern, turn.levels, turn.tones)
                 kind = "silence" if rhythm.is_silence else "human"
                 plan = TurnPlan(index=turn.index, rhythm=rhythm, agent=turn.agent, kind=kind)
             if plan.rhythm.as_string() != turn.pattern:

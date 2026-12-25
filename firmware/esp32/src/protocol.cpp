@@ -53,7 +53,35 @@ bool parseInt(const char* text, int32_t* out) {
   return true;
 }
 
+// Przepisz cyfry sily albo dlugosci; musza pasowac do uderzen we wzorze.
+bool copyDigits(const char* text, const char* pattern, char* out) {
+  const size_t len = std::strlen(pattern);
+  if (std::strlen(text) != len) {
+    return false;
+  }
+  for (size_t i = 0; i < len; ++i) {
+    const char ch = text[i];
+    if (ch < '0' || ch > '9' || (ch != '0') != (pattern[i] == 'x')) {
+      return false;
+    }
+    out[i] = ch;
+  }
+  out[len] = '\0';
+  return true;
+}
+
 }  // namespace
+
+int scaledByDigit(int full, const char* digits, int slot) {
+  if (digits == nullptr || digits[0] == '\0') {
+    return full;
+  }
+  const int digit = digits[slot] - '0';
+  if (digit <= 0 || digit > kMaxLevel) {
+    return 0;
+  }
+  return (full * digit + kMaxLevel / 2) / kMaxLevel;
+}
 
 int dutyPercent(int pulse_ms, int slot_ms) {
   if (slot_ms <= 0) {
@@ -126,8 +154,8 @@ Command parseCommand(const char* line) {
     setError(cmd.error, sizeof(cmd.error), "EMPTY");
     return cmd;
   }
-  char words[10][40];
-  const int n = splitWords(line, words, 10);
+  char words[11][40];
+  const int n = splitWords(line, words, 11);
   if (n == 0) {
     setError(cmd.error, sizeof(cmd.error), "EMPTY");
     return cmd;
@@ -168,7 +196,7 @@ Command parseCommand(const char* line) {
     }
     case 'S': {
       cmd.kind = CommandKind::kStimulate;
-      if (n != 8) {
+      if (n != 8 && n != 10) {
         setError(cmd.error, sizeof(cmd.error), "BAD_ARGC");
         return cmd;
       }
@@ -196,6 +224,11 @@ Command parseCommand(const char* line) {
       }
       cmd.pattern[len] = '\0';
       cmd.slots = static_cast<int32_t>(len);
+      if (n == 10 && (!copyDigits(words[8], cmd.pattern, cmd.levels) ||
+                      !copyDigits(words[9], cmd.pattern, cmd.tones))) {
+        setError(cmd.error, sizeof(cmd.error), "LEVELS");
+        return cmd;
+      }
       cmd.valid = checkStimulusLimits(cmd, cmd.error, sizeof(cmd.error));
       return cmd;
     }

@@ -416,6 +416,8 @@ class SimulatedMycelium(Device):
         return StimulusEvent(
             rhythm_name=rhythm.name,
             pattern=rhythm.as_string(),
+            levels=rhythm.levels_text if stimulus.mode == "electrical" else "",
+            tones=rhythm.tones_text if stimulus.mode == "electrical" else "",
             mode=stimulus.mode,
             amplitude_v=stimulus.amplitude_v if not rhythm.is_silence else 0.0,
             t_start_s=t_start,
@@ -438,7 +440,8 @@ class SimulatedMycelium(Device):
         if stimulus.mode == "tap":
             level = 1.0
         else:
-            level = float(np.clip(stimulus.amplitude_v / 0.5, 0.0, 3.0))
+            # ciche granie to slabsze impulsy; wysokosc dzwiekow w symulatorze nic nie zmienia
+            level = float(np.clip(stimulus.amplitude_v * rhythm.mean_level / 0.5, 0.0, 3.0))
         hab = st.habituation.get(rhythm.as_string(), 0.0)
         st.habituation = {k: v * 0.9 for k, v in st.habituation.items()}
         st.habituation[rhythm.as_string()] = hab + 1.0

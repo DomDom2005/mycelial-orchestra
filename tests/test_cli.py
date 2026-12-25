@@ -33,6 +33,7 @@ def test_pomoc_wymienia_wszystkie_polecenia() -> None:
         "panel",
         "ear",
         "notify",
+        "phrase",
     }
 
 

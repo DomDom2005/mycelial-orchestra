@@ -54,16 +54,43 @@
 
   <div class="side">
     <section class="pad" id="pad" aria-labelledby="pad-title">
-      <h2 id="pad-title">Twój rytm</h2>
+      <h2 id="pad-title">Zagraj grzybni</h2>
+      <div class="instruments">
+        <button class="record" id="mic" type="button" hidden><b>Nagraj gitarę</b><span>przez mikrofon</span></button>
+        <button class="record" id="midi" type="button" hidden aria-pressed="false"><b>Podłącz pianino</b><span>kablem USB (MIDI)</span></button>
+      </div>
+      <meter id="level" min="0" max="1" value="0" aria-label="Głośność mikrofonu" hidden></meter>
+      <p id="instrument-note" class="note" role="status">Zagraj frazę do 30 sekund. Dwie sekundy ciszy ją kończą.</p>
+      <label class="upload" id="upload-label">Albo wgraj nagranie: <input type="file" id="upload" accept="audio/*,.m4a,.mp3,.wav"></label>
+
+      <div class="draft" id="draft" hidden>
+        <p id="draft-text"></p>
+        <canvas id="draft-roll" role="img"></canvas>
+        <div class="draft-actions">
+          <button class="primary" id="draft-play" type="button">Zagraj to grzybni</button>
+          <button id="draft-hear" type="button">Posłuchaj</button>
+          <button id="draft-drop" type="button">Odrzuć</button>
+        </div>
+      </div>
+
+      <div id="repertoire" hidden>
+        <h3>Twoje frazy</h3>
+        <p class="note">Kliknij, żeby zagrać jeszcze raz. Od trzech fraz AI wybiera tylko spośród nich.</p>
+        <div class="chips" id="chips"></div>
+      </div>
+
+      <details id="tapping">
+      <summary>Wystukaj sam rytm, bez instrumentu</summary>
       <div class="cells" id="cells" role="group" aria-label="Pola rytmu"></div>
       <button class="drum" id="drum" type="button">
         <b>Stukaj</b><span id="drum-hint">Pierwsze stuknięcie zaczyna odliczanie</span>
       </button>
       <div class="pad-actions">
-        <button class="primary" id="send" type="button" disabled>Zagraj grzybni</button>
+        <button class="primary" id="send" type="button" disabled>Zagraj ten rytm</button>
         <button id="wipe" type="button" disabled>Wyczyść</button>
-        <button id="ask-ai" type="button">Niech wybierze AI</button>
       </div>
+      </details>
+      <button id="ask-ai" type="button">Niech wybierze AI</button>
       <p id="pad-note" class="note" role="status"></p>
       <div class="queue" id="queue" hidden></div>
       <label class="switch"><input type="checkbox" id="autopilot"> <span>Gdy nikt nie gra, rytm wybiera program</span></label>

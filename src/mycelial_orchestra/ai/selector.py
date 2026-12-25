@@ -27,7 +27,7 @@ class TurnPlan:
     index: int
     rhythm: Rhythm
     agent: str
-    kind: str  # "ai", "random", "silence", "probe"
+    kind: str  # "ai", "random", "silence", "probe", "human"
 
     @property
     def is_catch_trial(self) -> bool:
@@ -49,6 +49,9 @@ class RhythmSelector:
         Co ile tur zagrac rytm z zestawu probnego (test pamieci).
     """
 
+    #: Od tylu zagranych fraz program przestaje siegac po gotowe rytmy.
+    MIN_PHRASES = 3
+
     def __init__(
         self,
         library: Sequence[Rhythm],
@@ -62,14 +65,39 @@ class RhythmSelector:
         self.library = tuple(library)
         self.agent: Agent = make_agent(self.cfg.agent, self.library, self.cfg)
         self.baseline: Agent = RandomAgent(self.library, seed=self.cfg.random_seed + 1)
+        self._probe_size = int(probe_size)
         self.silence_every = int(silence_every)
         self.probe_every = int(probe_every)
         self.probes = probe_set(
             self.library, size=min(probe_size, len(self.library)), seed=self.cfg.random_seed
         )
+        self.phrases: tuple[Rhythm, ...] = ()
         self._index = 0
         self._probe_cursor = 0
         self.rewards: dict[str, list[float]] = {"ai": [], "random": [], "probe": [], "silence": []}
+
+    # -- repertuar muzyka --------------------------------------------------
+    def add_phrase(self, rhythm: Rhythm) -> None:
+        """Dodaj zagrana fraze do biblioteki.
+
+        Od `MIN_PHRASES` fraz program wybiera tylko sposrod nich: gra wtedy
+        muzyke tego czlowieka, a nie gotowe rytmy.
+        """
+        self.phrases += (rhythm,)
+        self.library += (rhythm,)
+        self.agent.library += (rhythm,)
+        self.baseline.library += (rhythm,)
+        if len(self.phrases) >= self.MIN_PHRASES:
+            self.probes = self.phrases[: self._probe_size]
+
+    @property
+    def _available(self) -> tuple[Rhythm, ...] | None:
+        return self.phrases if len(self.phrases) >= self.MIN_PHRASES else None
+
+    def ask_ai(self, index: int) -> TurnPlan:
+        """Wybor AI na zyczenie grajacego."""
+        rhythm = self.agent.propose(self._available)
+        return TurnPlan(index=index, rhythm=rhythm, agent=self.agent.name, kind="ai")
 
     # -- wybor -------------------------------------------------------------
     def next_turn(self) -> TurnPlan:
@@ -82,10 +110,14 @@ class RhythmSelector:
             self._probe_cursor += 1
             return TurnPlan(index=i, rhythm=rhythm, agent="probe", kind="probe")
         if self.cfg.interleave and i % 2 == 1:
-            return TurnPlan(index=i, rhythm=self.baseline.propose(), agent="random", kind="random")
+            return self._random_turn(i)
         if not self.cfg.interleave and self.cfg.agent == "random":
-            return TurnPlan(index=i, rhythm=self.baseline.propose(), agent="random", kind="random")
-        return TurnPlan(index=i, rhythm=self.agent.propose(), agent=self.agent.name, kind="ai")
+            return self._random_turn(i)
+        return self.ask_ai(i)
+
+    def _random_turn(self, index: int) -> TurnPlan:
+        rhythm = self.baseline.propose(self._available)
+        return TurnPlan(index=index, rhythm=rhythm, agent="random", kind="random")
 
     # -- nauka -------------------------------------------------------------
     def observe(self, plan: TurnPlan, reward: float) -> None:

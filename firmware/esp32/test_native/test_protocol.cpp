@@ -45,6 +45,23 @@ const char* kindName(mo::CommandKind kind) {
   return "none";
 }
 
+void testMusic() {
+  mo::Command cmd = mo::parseCommand("S t1 255 500 50 3750 1 x..x 9004 6003");
+  check(cmd.valid, "muzyka przyjeta");
+  check(mo::scaledByDigit(500, cmd.levels, 0) == 500, "9 to pelna amplituda");
+  check(mo::scaledByDigit(500, cmd.levels, 3) == 222, "4/9 amplitudy");
+  check(mo::scaledByDigit(50, cmd.tones, 3) == 17, "3/9 dlugosci");
+  check(mo::scaledByDigit(500, "", 2) == 500, "bez cyfr wszystko pelne");
+  check(!mo::parseCommand("S t1 1 500 50 3750 1 x..x 9004").valid, "sama sila to za malo");
+  check(!mo::parseCommand("S t1 1 500 50 3750 1 x..x 900 6003").valid, "za krotka sila");
+  check(!mo::parseCommand("S t1 1 500 50 3750 1 x..x 9904 6003").valid, "sila bez uderzenia");
+  check(!mo::parseCommand("S t1 1 500 50 3750 1 x..x 9000 6003").valid, "uderzenie bez sily");
+  check(!mo::parseCommand("S t1 1 500 50 3750 1 x..x 9:04 6003").valid, "znak spoza cyfr");
+  check(!mo::parseCommand("S t1 1 2000 50 3750 1 x..x 1001 1001").valid,
+        "limit liczony dla pelnej amplitudy");
+  check(!mo::parseCommand("S t1 1 500 50 3750 1 x..x 9004 6003 1").valid, "za duzo slow");
+}
+
 void testParsing() {
   mo::Command cmd = mo::parseCommand("S t1 3 500 50 5000 3 x.x.x.x.");
   check(cmd.kind == mo::CommandKind::kStimulate, "S rozpoznane");
@@ -150,6 +167,7 @@ int main(int argc, char** argv) {
     return filterMode();
   }
   testParsing();
+  testMusic();
   testSafetyLimits();
   testAdsHelpers();
   testFormatting();

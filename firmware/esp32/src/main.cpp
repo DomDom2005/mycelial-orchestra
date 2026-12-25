@@ -67,6 +67,8 @@ float g_humidity_pct = NAN;
 struct StimulusState {
   bool active = false;
   char pattern[mo::kMaxSlots + 1] = {0};
+  char levels[mo::kMaxSlots + 1] = {0};
+  char tones[mo::kMaxSlots + 1] = {0};
   int slots = 0;
   int repeats = 0;
   int slot_index = 0;
@@ -75,6 +77,8 @@ struct StimulusState {
   int box = -1;  // pudelko, ktore czeka na impuls w tym polu; -1 = pole skonczone
   int amplitude_mv = 0;
   int pulse_ms = 0;
+  int hit_mv = 0;  // uderzenie w biezacym polu, po uwzglednieniu sily i dlugosci
+  int hit_ms = 0;
   uint32_t slot_ms = 0;
   uint32_t next_slot_ms = 0;
   uint32_t started_ms = 0;
@@ -292,6 +296,8 @@ void stopStimulus(const char* reason) {
 void startStimulus(const mo::Command& cmd) {
   g_stim.active = true;
   std::snprintf(g_stim.pattern, sizeof(g_stim.pattern), "%s", cmd.pattern);
+  std::snprintf(g_stim.levels, sizeof(g_stim.levels), "%s", cmd.levels);
+  std::snprintf(g_stim.tones, sizeof(g_stim.tones), "%s", cmd.tones);
   g_stim.slots = cmd.slots;
   g_stim.repeats = cmd.repeats;
   g_stim.slot_index = 0;
@@ -315,7 +321,7 @@ void serviceStimulus() {
   if (g_stim.box >= 0) {
     selectMux(g_stim.box);
     muxEnable(true);
-    biphasicPulse(g_stim.amplitude_mv, g_stim.pulse_ms);
+    biphasicPulse(g_stim.hit_mv, g_stim.hit_ms);
     muxEnable(false);
     g_stim.box = mo::nextBox(g_stim.mask, g_stim.box + 1);
     return;
@@ -335,9 +341,12 @@ void serviceStimulus() {
   }
   const char slot = g_stim.pattern[g_stim.slot_index];
   if (slot == 'x' && g_stim.amplitude_mv > 0) {
+    g_stim.hit_mv = mo::scaledByDigit(g_stim.amplitude_mv, g_stim.levels, g_stim.slot_index);
+    g_stim.hit_ms = mo::scaledByDigit(g_stim.pulse_ms, g_stim.tones, g_stim.slot_index);
     g_stim.box = mo::nextBox(g_stim.mask, 0);
   } else if (slot == 'x') {
-    // amplituda 0 = stukanie: jeden silniczek, wspolny dla wszystkich pudelek
+    // amplituda 0 = stukanie: jeden silniczek, wspolny dla wszystkich pudelek.
+    // Krotszego impulsu silniczek by nie poczul, wiec tu kazde uderzenie jest pelne.
     tapPulse(g_stim.pulse_ms);
   }
   g_stim.next_slot_ms = now + g_stim.slot_ms;
@@ -395,7 +404,7 @@ void handleCommand(const char* line) {
 }
 
 void serviceInput() {
-  static char buffer[160];
+  static char buffer[200];  // najdluzsze polecenie: trzy razy po 32 pola
   static size_t length = 0;
 
   auto feed = [](int value) {

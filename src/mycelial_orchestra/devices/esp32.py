@@ -312,11 +312,15 @@ class ESP32Device(Device):
                     slot_ms=int(round(stimulus.slot_s * 1000)),
                     repeats=stimulus.repeats,
                     pattern=rhythm.as_string(),
+                    levels=rhythm.levels_text if electrical else "",
+                    tones=rhythm.tones_text if electrical else "",
                 )
             )
         return StimulusEvent(
             rhythm_name=rhythm.name,
             pattern=rhythm.as_string(),
+            levels=rhythm.levels_text if electrical else "",
+            tones=rhythm.tones_text if electrical else "",
             mode=stimulus.mode,
             amplitude_v=amplitude_mv / 1000.0,
             t_start_s=t_start,

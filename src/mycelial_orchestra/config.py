@@ -18,6 +18,12 @@ GROUPS: tuple[Group, ...] = ("live", "killed", "substrate", "resistor")
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "configs" / "default.toml"
 
 
+#: Na ile pol dzielimy zagrana fraze; tyle samo przyjmuje firmware (`kMaxSlots`).
+MUSIC_SLOTS = 32
+#: Ile pol ma rytm wystukany palcem.
+TAP_SLOTS = 8
+
+
 class ConfigError(ValueError):
     """Blad w pliku konfiguracyjnym."""
 
@@ -120,6 +126,17 @@ class StimulusConfig:
     @property
     def pattern_duration_s(self) -> float:
         return self.slots * self.slot_s * self.repeats
+
+    def for_music(self) -> StimulusConfig:
+        """Ta sama faza bodzca podzielona na `MUSIC_SLOTS` pol, bez powtorzen.
+
+        Osiem pol wystarcza na stukanie, ale nie na fraze. Czas grania i limity
+        zostaja bez zmian.
+        """
+        if self.slots == MUSIC_SLOTS:
+            return self
+        slot_s = self.pattern_duration_s / MUSIC_SLOTS
+        return replace(self, slots=MUSIC_SLOTS, slot_s=slot_s, repeats=1)
 
     @property
     def peak_current_ua(self) -> float:

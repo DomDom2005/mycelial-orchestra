@@ -8,9 +8,16 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from .phrase import Phrase
+
+#: Pelna sila i pelna dlugosc impulsu; nizsze wartosci to dziewiate czesci.
+MAX_LEVEL = 9
 
 FEATURE_NAMES: tuple[str, ...] = (
     "bias",
@@ -26,20 +33,37 @@ FEATURE_NAMES: tuple[str, ...] = (
 
 @dataclass(frozen=True, slots=True)
 class Rhythm:
-    """Jeden rytm: nazwa i wzor pol."""
+    """Jeden rytm: nazwa i wzor pol.
+
+    Rytm z zagranej frazy ma dodatkowo dla kazdego pola sile impulsu
+    (`levels`, z glosnosci) i jego dlugosc (`tones`, z wysokosci dzwieku), obie
+    od 1 do 9 dziewiatych wartosci z konfiguracji. Moga ja wiec tylko
+    zmniejszyc. Pusta krotka znaczy "wszystkie uderzenia jednakowe".
+    """
 
     name: str
     pattern: tuple[int, ...]
+    levels: tuple[int, ...] = ()
+    tones: tuple[int, ...] = ()
+    #: fraza, z ktorej powstal rytm: z niej odpowiedz bierze tonacje i tempo
+    phrase: Phrase | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
         if not self.pattern:
             raise ValueError("rytm musi miec co najmniej jedno pole")
         if any(p not in (0, 1) for p in self.pattern):
             raise ValueError("pola rytmu moga byc tylko 0 albo 1")
+        for values in (self.levels, self.tones):
+            if values and (
+                len(values) != len(self.pattern)
+                or any((v > 0) != bool(p) for v, p in zip(values, self.pattern, strict=True))
+                or not all(0 <= v <= MAX_LEVEL for v in values)
+            ):
+                raise ValueError("sila i dlugosc impulsow musza pasowac do pol rytmu (1-9)")
 
     @classmethod
-    def from_string(cls, name: str, pattern: str) -> Rhythm:
-        """Wzor jako tekst, np. 'x..x..x.' albo '10010010'."""
+    def from_string(cls, name: str, pattern: str, levels: str = "", tones: str = "") -> Rhythm:
+        """Wzor jako tekst, np. 'x..x..x.' albo '10010010'; sila i dlugosc jako cyfry."""
         cleaned = pattern.replace(" ", "").replace("|", "")
         slots = []
         for ch in cleaned:
@@ -49,7 +73,12 @@ class Rhythm:
                 slots.append(0)
             else:
                 raise ValueError(f"nieznany znak we wzorze rytmu: {ch!r}")
-        return cls(name=name, pattern=tuple(slots))
+        return cls(
+            name=name,
+            pattern=tuple(slots),
+            levels=tuple(int(c) for c in levels),
+            tones=tuple(int(c) for c in tones),
+        )
 
     def __len__(self) -> int:
         return len(self.pattern)
@@ -64,6 +93,30 @@ class Rhythm:
 
     def as_string(self) -> str:
         return "".join("x" if p else "." for p in self.pattern)
+
+    @property
+    def levels_text(self) -> str:
+        return "".join(str(v) for v in self.levels)
+
+    @property
+    def tones_text(self) -> str:
+        return "".join(str(v) for v in self.tones)
+
+    @property
+    def mean_level(self) -> float:
+        """Srednia sila uderzen wzgledem pelnej amplitudy (1.0 = wszystkie pelne)."""
+        if not self.levels or self.is_silence:
+            return 1.0
+        return sum(self.levels) / (MAX_LEVEL * self.n_onsets)
+
+    def tiled(self, slots: int) -> Rhythm:
+        """Ten sam rytm powtorzony tyle razy, zeby wypelnil siatke `slots` pol."""
+        if len(self) == slots:
+            return self
+        if slots % len(self):
+            raise ValueError(f"rytm ma {len(self)} pol, a powinien miec {slots}")
+        n = slots // len(self)
+        return replace(self, pattern=self.pattern * n, levels=self.levels * n, tones=self.tones * n)
 
     def repeated(self, repeats: int) -> tuple[int, ...]:
         return tuple(self.pattern) * repeats

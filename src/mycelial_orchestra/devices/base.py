@@ -83,6 +83,9 @@ class StimulusEvent:
     onsets_s: tuple[float, ...] = ()
     channels: tuple[str, ...] = ()
     meta: dict[str, float | str] = field(default_factory=dict)
+    #: sila i dlugosc impulsow w dziewiatych czesciach; puste = wszystkie pelne
+    levels: str = ""
+    tones: str = ""
 
 
 class Device(ABC):

@@ -23,8 +23,9 @@ import math
 import struct
 import wave
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 
@@ -32,6 +33,12 @@ from .analysis import find_spikes, lowpass, sequence_for_sonification
 from .config import SonifyConfig
 from .recording import Session
 from .rhythms import Rhythm
+
+if TYPE_CHECKING:
+    from .phrase import Phrase
+
+#: Kanal MIDI, na ktorym brzmi to, co zagral muzyk.
+PLAYER_CHANNEL = 15
 
 SCALES: dict[str, tuple[int, ...]] = {
     "pentatonic_minor": (0, 3, 5, 7, 10),
@@ -195,6 +202,25 @@ def rhythm_to_notes(
     return out
 
 
+def phrase_to_notes(phrase: Phrase, *, channel: int = PLAYER_CHANNEL) -> list[Note]:
+    """Fraza muzyka tak, jak ja uslyszal program."""
+    return [
+        Note(n.t_s, n.duration_s, n.midi_note, n.velocity, channel, source=f"fraza:{phrase.name}")
+        for n in phrase.notes
+    ]
+
+
+def snap_to_beat(notes: Sequence[Note], step_s: float) -> list[Note]:
+    """Przesun poczatki nut na siatke; dwie takie same nuty naraz graja raz."""
+    out: dict[tuple[int, int, int], Note] = {}
+    for n in notes:
+        slot = int(round(n.t_s / step_s))
+        place = (slot, n.midi_note, n.channel)
+        if place not in out or n.velocity > out[place].velocity:
+            out[place] = replace(n, t_s=slot * step_s)
+    return sorted(out.values(), key=lambda n: n.t_s)
+
+
 def to_midi(
     notes: Sequence[Note],
     path: str | Path,
@@ -266,7 +292,8 @@ def render_wav(
             + 0.35 * np.sin(2 * np.pi * 2 * freq * t)
             + 0.15 * np.sin(2 * np.pi * 3 * freq * t + 0.5)
         )
-        attack = max(1, int(0.08 * length))
+        # gitara i pianino odzywaja sie od razu, grzybnia narasta lagodnie
+        attack = max(1, min(length, sr // 200) if n.channel == PLAYER_CHANNEL else length * 2 // 25)
         release = max(1, int(0.6 * length))
         env = np.ones(length)
         env[:attack] = np.linspace(0.0, 1.0, attack)

@@ -2,9 +2,10 @@
 
 **English** · [Polski](README.pl.md)
 
-Software for an experiment in which a person plays a rhythm to living oyster
-mushroom mycelium, its voltage signal is turned into music, and an AI learns how
-this particular sample responds and picks the next rhythms. Killed mycelium and
+Software for an experiment in which a person plays the guitar or the piano to
+living oyster mushroom mycelium, its voltage signal is turned into music in the
+same key, and an AI learns how this particular sample responds and picks the next
+phrases. Killed mycelium and
 bare substrate are measured next to the living samples, so that a response from
 the fungus can be told apart from a response of the electronics.
 
@@ -18,7 +19,7 @@ myco panel --simulate         # live panel in the browser, one turn in 20 s
 myco demo --out out/demo      # 2 days of 12 turns: report + MIDI + WAV
 ```
 
-![Live panel: glowing mycelium, voltage charts and a pad for tapping a rhythm](docs/images/panel.jpg)
+![Live panel: glowing mycelium, voltage charts and a phrase just recorded on a guitar](docs/images/panel.jpg)
 
 The program's messages, the reports and the files in `docs/` are in Polish.
 
@@ -28,7 +29,7 @@ The program's messages, the reports and the files in `docs/` are in Polish.
 - [Quick start](#quick-start)
 - [Commands](#commands)
 - [Live panel](#live-panel)
-- [Playing from the keyboard](#playing-from-the-keyboard)
+- [Playing an instrument](#playing-an-instrument)
 - [Experiment guard](#experiment-guard)
 - [Fungal ear](#fungal-ear)
 - [What one turn looks like](#what-one-turn-looks-like)
@@ -51,8 +52,9 @@ The program's messages, the reports and the files in `docs/` are in Polish.
 | Analysis | `analysis.py` | drift removal, spike detection, response per turn |
 | Statistics | `stats.py` | permutation tests, Cliff's delta, bootstrap, BH correction |
 | Memory test | `drift.py` | compares the first day with the last |
-| Live playing | `live.py` | rhythm from the keyboard, speaker, MIDI and recording during turns |
-| Live panel | `panel.py`, `web/` | charts, glowing mycelium and rhythm input in the browser, also on a phone |
+| Instruments | `instruments.py`, `transcribe.py`, `phrase.py` | guitar from a microphone, piano over MIDI, notes → pulses, key and tempo |
+| Live playing | `live.py` | the answer during turns: speaker, MIDI and recording |
+| Live panel | `panel.py`, `web/` | charts, glowing mycelium and playing in the browser, also on a phone |
 | Guard | `guard.py`, `notify.py` | detects faults during a recording and notifies your phone |
 | Fungal ear | `ear.py` | guesses the rhythm from the response alone, living mycelium against controls |
 | Sonification | `sonify.py` | signal → MIDI and WAV, no external synthesizer |
@@ -100,8 +102,9 @@ use `--host 192.168.1.42` instead of `--port`.
 | `myco demo` | the whole experiment on the simulator: data, report, MIDI, WAV |
 | `myco doctor` | whether the board responds, its noise and resolution |
 | `myco listen` | stage 2: recording without stimuli for a given number of hours |
-| `myco panel` | jam session in the browser, with rhythms from a computer or a phone |
-| `myco play` | jam session in the terminal, with a rhythm from the keyboard |
+| `myco panel` | jam session in the browser: piano, guitar or a recording |
+| `myco play` | jam session in the terminal, with a microphone, a MIDI piano or a key |
+| `myco phrase` | what the program hears in a recording; saves phrases for the AI |
 | `myco run` | stages 4–6: turns with a rhythm, AI alternating with random choice |
 | `myco ear` | fungal ear: can the rhythm be guessed from the response |
 | `myco notify` | sets up guard notifications on your phone |
@@ -132,10 +135,12 @@ mycelium. A box glows with its current voltage, and a flash runs along the
 threads when a voltage spike starts. The threshold in millivolts is the same for
 all boxes, so killed mycelium does not flash just because it is quieter.
 
-Tap a rhythm on the large button, correct it in the eight squares and send it.
-It plays in the next turn; several people can queue up. When nobody plays, the
-program picks the rhythms, unless you untick that box. "Włącz dźwięk" turns on
-sound in the browser, so you can also hear it on a phone.
+Play a phrase on a guitar or a piano (see
+[Playing an instrument](#playing-an-instrument)), check what the program heard
+and send it. It plays in the next turn; several people can queue up. When nobody
+plays, the program picks, unless you untick that box. Without an instrument you
+can tap a rhythm under "Wystukaj sam rytm". "Włącz dźwięk" turns on sound in the
+browser, so you can also hear it on a phone.
 
 **On a phone:** click "Otwórz na telefonie" and scan the QR code. The phone has
 to be on the same Wi-Fi. If Windows asks about the firewall, allow private
@@ -148,27 +153,89 @@ computer only.
 
 <img src="docs/images/panel-phone.jpg" alt="The panel on a phone" width="300">
 
-## Playing from the keyboard
+## Playing an instrument
 
 ```bash
-pip install -e ".[live]"                          # speaker; MIDI: ".[midi]"
-myco play --simulate --speed 60 --sound speaker   # no hardware, one turn in 20 s
-myco play --host 192.168.1.42 --sound speaker     # with real mycelium
+myco panel --simulate            # everything below works in the browser
 ```
 
-During the silence phase the program asks for a rhythm. Press Enter to tap it on
-any key along with the count-in, or type a pattern (`x..x..x.`), `ai` (the AI
-picks the rhythm), `cisza` (silence) or `koniec` (end). Recording continues while
-you think, so the silence only gets longer.
+| Instrument | How to connect it |
+|------------|-------------------|
+| **Piano with USB (MIDI)** | plug in the cable, click "Podłącz pianino" and play |
+| **Guitar, acoustic piano** | click "Nagraj gitarę" and play to the laptop's microphone |
+| **A recording from a phone** | "Albo wgraj nagranie" takes m4a, mp3 and wav |
 
-You hear three things: the chosen rhythm, single notes from the current voltage
-level, and, after the listening phase, the whole response sped up 30 times.
-During the pulses and for one minute after them the instrument stays silent,
-because it would be the electronics playing. `--record file.wav` saves what you
-hear. `--sound` and `--record` also work in `myco run` and `myco listen`.
+A phrase lasts up to 30 seconds and ends after two seconds of silence, so you do
+not have to touch the computer while playing. The program shows what it heard:
+the notes, the key and the pulses it will send. "Posłuchaj" plays it back,
+"Zagraj to grzybni" sends it. MIDI in the browser needs Chrome or Edge. The
+microphone and MIDI work only on the computer that runs the program, because
+browsers do not give them to pages opened over plain HTTP; on a phone, record
+with any voice recorder and upload the file.
 
-Rhythms played by a person carry their own label in the data (`human`) and are
-left out of the comparison between the AI and random choice.
+**What reaches the mycelium.** Mycelium has no ears, so the music is translated
+into pulses:
+
+| In the music | In the pulses |
+|--------------|---------------|
+| when a note starts | when a pulse comes |
+| loudness | pulse voltage, from 4/9 to the full amplitude |
+| pitch (in a chord, of the loudest note) | pulse length, from 1/3 (high) to full (low) |
+
+The phrase is laid out on 32 slots and stretched to two minutes, the same
+stimulus time as before. You do not need a metronome: the program finds the grid
+that fits your playing best. Loudness and pitch can only weaken a pulse, never
+exceed the configured voltage or length.
+
+**The answer.** Mycelium responds over minutes, so you take turns. After the
+listening phase you hear your phrase and then the response, sped up 30 times, in
+the same key, register and tempo. The key and the scale are chosen by the
+program from your playing. The mycelium's voltage decides which note of the scale
+sounds, when and how loud.
+
+**Your repertoire.** Every phrase you send is saved in the `frazy/` folder of the
+session and appears under "Twoje frazy"; click it to play it again. Repeats
+matter: one turn proves little, ten turns of the same riff can be averaged. From
+three phrases on, the AI chooses only among them. A full experiment on your own
+music, with random choice as the comparison and killed controls:
+
+```bash
+myco phrase riff1.wav song.mid --save phrases --listen heard   # check what it hears
+myco run --port COM3 --phrases phrases --turns 36 --days 3 --out data/my-music
+```
+
+On the simulator, with ten made-up phrases and 150 turns, the AI's choices beat
+random ones by 0.45 standard deviations in the second half (40 runs, standard
+error 0.10; one run in five was negative). That is less than with the ready-made
+rhythms. More varied phrases give it more to choose from.
+
+**In the terminal:**
+
+```bash
+pip install -e ".[live,midi]"                     # microphone, speaker, MIDI
+myco play --host 192.168.1.42 --input midi --sound speaker
+```
+
+`--input mic` listens to the microphone, `--input keys` lets you tap on a key.
+Instead of playing you can type a pattern (`x..x..x.`), the name of a phrase,
+`ai`, `cisza` (silence) or `koniec` (end). Recording continues while you play and
+think, so the silence only gets longer. When you use the microphone, wear
+headphones, or it will hear the fungus too.
+
+Between phrases you hear single notes from the current voltage level. During the
+pulses and for one minute after them the instrument stays silent, because it
+would be the electronics playing. `--record file.wav` saves what you hear.
+`--sound` and `--record` also work in `myco run` and `myco listen`.
+
+Turns played by a person carry their own label in the data (`human`) and are left
+out of the comparison between the AI and random choice.
+
+**How well it hears.** On test phrases played with sampled piano and guitar
+sounds, the start of the notes was found almost always (98–100%) and the notes
+of melodies in 97–99% of cases. An electric guitar often got extra notes an
+octave up. In chords the program finds about a third of the notes, but
+usually enough to name the key. It has not been tried on a real instrument in a
+real room. Notes from a MIDI piano arrive exactly as played.
 
 ## Experiment guard
 
@@ -273,6 +340,8 @@ instead of the mycelium. The simulator showed exactly that: killed mycelium
 
 A rhythm is eight slots of 5 seconds, repeated three times, which makes exactly
 120 seconds, the length of the stimulus phase. A hit is a biphasic ±0.5 V pulse.
+A phrase from an instrument has 32 slots of 3.75 seconds, played once, which is
+also 120 seconds.
 
 ## How the response is measured
 
@@ -390,6 +459,9 @@ Current flows into the mycelium, so these rules are not a formality.
 1. **Nothing from the mains.** Power the ESP32 from a power bank and run the
    laptop on battery. A switching power supply in the measurement path means
    50 Hz interference and a possible leakage current through the sample.
+   **A piano on a USB cable counts too:** if it runs from a mains adapter, it
+   connects the laptop to the mains. Then connect the ESP32 over Wi-Fi
+   (`--host`) and power it from the power bank, or run the piano on batteries.
 2. **A 10 kΩ resistor in every stimulus line.** At 0.5 V it limits the current to
    50 µA even if the electrodes are shorted. The program rejects a configuration
    with a resistor below 1 kΩ.
@@ -403,7 +475,7 @@ Current flows into the mycelium, so these rules are not a formality.
    firmware does not allow a pulse longer than 200 ms or voltage switched on for
    more than 10% of the time.
 5. **Do not touch the electrodes while the system is running.** The person plays
-   on a keyboard or a pad.
+   an instrument or a keyboard, not the electrodes.
 6. **Stopping is immediate.** Ctrl+C ends the current turn and sends the board
    the `Z` command, which turns the outputs off and disconnects the multiplexer.
    Closing the program does the same.
@@ -457,13 +529,16 @@ be different, you correct one file and the tests show what stopped working.
 
 - How the real board will behave. The firmware compiles and the protocol is
   tested against a fake board, but nothing has run on a physical ESP32 yet. The
-  speaker, the MIDI port and the panel on a physical phone have not been checked
+  speaker, the microphone, a MIDI piano and the panel on a physical phone have not been checked
   either; the panel was tested in a browser on the simulator.
 - Whether the mycelium will respond to ±0.5 V at all. That is why the simulator
   has `--response-strength 0`: the "stage 4 failed" scenario has to pass through
   the whole program just as smoothly.
 - Whether a stronger stimulus will be needed, and whether electrical pulses or
   tapping (`mode = "tap"`) will win. Both modes are implemented.
+- Whether loudness and pitch turned into voltage and pulse length mean anything to
+  the mycelium. The simulator responds to loudness and ignores pitch; both are
+  assumptions. The AI looks only at the rhythm of a phrase.
 - Which rhythm features matter to the mycelium. The list is a guess; if real
   mycelium responds to something else, add a feature in `rhythms.py`.
 - Which scale and timbre will sound good. `--scale` offers six scales.
@@ -492,7 +567,10 @@ src/mycelial_orchestra/
     stats.py                  permutation tests and effect sizes
     drift.py                  memory test, AI versus random choice
     ai/                       model, agents, turn plan
-    live.py                   live playing: keyboard, speaker, MIDI
+    transcribe.py             guitar or piano recording → notes
+    phrase.py                 a phrase: key, tempo, pulses for the mycelium
+    instruments.py            microphone, MIDI piano, repertoire
+    live.py                   live playing: input in the terminal, speaker, MIDI
     panel.py, web/            live panel: server and page
     guard.py                  detecting faults during a recording
     notify.py                 notifications on a phone (ntfy)

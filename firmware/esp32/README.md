@@ -57,7 +57,7 @@ Od komputera do układu:
 | Linia | Znaczenie |
 |-------|-----------|
 | `C <token> <rate_mhz> <pga>` | ustaw próbkowanie (w milihercach) i zakres |
-| `S <token> <maska> <mv> <pulse_ms> <slot_ms> <repeats> <wzor>` | zagraj rytm we wszystkich pudełkach z maski (bit n = wyjście n multipleksera, 255 = pudełka 0–7); `mv` = 0 oznacza stukanie |
+| `S <token> <maska> <mv> <pulse_ms> <slot_ms> <repeats> <wzor> [<siła> <długość>]` | zagraj rytm we wszystkich pudełkach z maski (bit n = wyjście n multipleksera, 255 = pudełka 0–7); `mv` = 0 oznacza stukanie. Siła i długość to po jednej cyfrze na pole: ile dziewiątych amplitudy i długości impulsu zagrać (9 = pełna wartość, 0 = pole bez uderzenia) |
 | `Z <token>` | przerwij bodziec natychmiast |
 | `I <token>` | przedstaw się |
 | `P <token>` | ping |
@@ -75,6 +75,9 @@ wartość.
 | `kMinSlotMs` | 200 | najkrótsze pole rytmu |
 | `kMaxDutyPercent` | 10 | udział czasu z włączonym napięciem |
 | `kMaxRepeats` | 20 | długość całego rytmu |
+
+Cyfry siły i długości mogą bodziec tylko osłabić, więc limity liczone dla pełnych
+wartości obejmują też zagraną muzykę.
 
 Układ odrzuca polecenia łamiące te limity, niezależnie od tego, co wyśle
 komputer. W spoczynku oba wyjścia analogowe stoją na tym samym napięciu, więc

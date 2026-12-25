@@ -21,6 +21,7 @@ from mycelial_orchestra.devices.link import (
     format_stimulus,
     format_stop,
 )
+from mycelial_orchestra.phrase import Phrase, PlayedNote
 from mycelial_orchestra.rhythms import library
 
 FIRMWARE = Path(__file__).resolve().parents[1] / "firmware" / "esp32"
@@ -101,6 +102,29 @@ def test_firmware_przyjmuje_polecenia_z_pythona(firmware_binary: Path) -> None:
     for (kind, valid, error), line in zip(parsed, lines, strict=True):
         assert valid, f"firmware odrzucil {line!r}: {error}"
         assert kind != "none"
+
+
+def test_firmware_przyjmuje_fraze_z_instrumentu(firmware_binary: Path) -> None:
+    """Najdluzsze mozliwe polecenie: 32 pola we wszystkich osmiu pudelkach naraz."""
+    stim = StimulusConfig().for_music()
+    notes = [PlayedNote(0.2 * i, 0.2, 40 + i, 30 + 3 * i) for i in range(stim.slots)]
+    rhythm = Phrase.from_notes("a", notes).to_rhythm(stim.slots)
+    line = format_stimulus(
+        "t123456",
+        mask=255,
+        amplitude_mv=int(stim.amplitude_v * 1000),
+        pulse_ms=int(stim.pulse_ms),
+        slot_ms=int(stim.slot_s * 1000),
+        repeats=stim.repeats,
+        pattern=rhythm.as_string(),
+        levels=rhythm.levels_text,
+        tones=rhythm.tones_text,
+    )
+    assert len(line) < 200  # tyle miesci bufor w main.cpp
+    assert _parse(firmware_binary, [line, line + "9"]) == [
+        ("stimulate", True, "OK"),
+        ("stimulate", False, "LEVELS"),
+    ]
 
 
 def test_firmware_odrzuca_bodziec_ponad_limit(firmware_binary: Path) -> None:

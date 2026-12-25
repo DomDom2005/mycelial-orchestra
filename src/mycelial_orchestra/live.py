@@ -2,11 +2,13 @@
 
 Trzy czesci:
 
-* wejscie - `KeyboardInput` pyta grajacego o rytm (wystukany albo wpisany), a
-  `ScriptedInput` podaje rytmy z listy, do prob i testow,
+* wejscie - `KeyboardInput` pyta grajacego o fraze z instrumentu (patrz
+  `instruments.py`) albo o rytm wystukany lub wpisany, a `ScriptedInput`
+  podaje rytmy z listy, do prob i testow,
 * `LivePlayer` - zamienia naplywajacy sygnal na nuty. W ciszy, sluchaniu i
   przerwie gra pojedyncze dzwieki z biezacego poziomu napiecia, a po fazie
-  sluchania cala odpowiedz jako przyspieszona fraze,
+  sluchania cala odpowiedz jako przyspieszona fraze. Gdy muzyk zagral cos na
+  instrumencie, odpowiedz brzmi w tej samej tonacji, rejestrze i tempie,
 * wyjscie - glosnik, MIDI albo plik WAV.
 
 Pytanie o rytm idzie w osobnym watku. W tym czasie zapis trwa dalej, wiec
@@ -22,6 +24,7 @@ import threading
 import time
 import wave
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Protocol
@@ -30,11 +33,20 @@ import numpy as np
 
 from .ai.selector import RhythmSelector, TurnPlan
 from .analysis import detrend
-from .config import ExperimentConfig, SonifyConfig
+from .config import TAP_SLOTS, ExperimentConfig, SonifyConfig
 from .devices.base import Block
 from .listeners import Listener
 from .rhythms import SILENCE, Rhythm
-from .sonify import Note, live_frame, render_wav, rhythm_to_notes, signal_to_notes
+from .sonify import (
+    PLAYER_CHANNEL,
+    Note,
+    live_frame,
+    phrase_to_notes,
+    render_wav,
+    rhythm_to_notes,
+    signal_to_notes,
+    snap_to_beat,
+)
 
 #: Dlugosc jednego pola przy wystukiwaniu i odtwarzaniu rytmu dla ucha (sekundy).
 TAP_SLOT_S = 0.35
@@ -69,15 +81,21 @@ def plan_from_text(text: str, selector: RhythmSelector, *, slots: int, index: in
     if word in {"koniec", "q"}:
         raise JamFinished
     if word == "ai":
-        agent = selector.agent
-        return TurnPlan(index=index, rhythm=agent.propose(), agent=agent.name, kind="ai")
+        return selector.ask_ai(index)
     if word == "cisza":
         rhythm = Rhythm(name=SILENCE.name, pattern=(0,) * slots)
     else:
-        known = {r.name: r for r in selector.library}
+        known = {r.name.lower(): r for r in selector.library}
         rhythm = known.get(word) or _human_rhythm(Rhythm.from_string("x", word).pattern)
+    return human_plan(rhythm, slots=slots, index=index)
+
+
+def human_plan(rhythm: Rhythm, *, slots: int, index: int) -> TurnPlan:
+    """Tura z rytmem od czlowieka; krotki rytm powtarza sie, az wypelni siatke."""
+    if len(rhythm) == TAP_SLOTS:
+        rhythm = rhythm.tiled(slots)
     if len(rhythm) != slots:
-        raise ValueError(f"rytm ma {len(rhythm)} pol, a powinien miec {slots}")
+        raise ValueError(f"rytm ma {len(rhythm)} pol, a powinien miec {min(slots, TAP_SLOTS)}")
     if rhythm.is_silence:
         return TurnPlan(index=index, rhythm=rhythm, agent="none", kind="silence")
     return TurnPlan(index=index, rhythm=rhythm, agent="human", kind="human")
@@ -102,7 +120,7 @@ class ScriptedInput:
 class KeyboardInput:
     """Pyta grajacego w tle. Wywolanie zwraca plan tury albo None, gdy jeszcze mysli."""
 
-    PROMPT = "Twoj rytm [Enter = wystukaj, x..x..x., ai, cisza, koniec]: "
+    PROMPT = "Twoja kolej [Enter = {enter}, x..x..x., ai, cisza, koniec]: "
 
     def __init__(
         self,
@@ -110,24 +128,24 @@ class KeyboardInput:
         *,
         slots: int,
         ask: Callable[[str], str] = input,
-        tap: Callable[[int], Rhythm] | None = None,
+        capture: Callable[[int], Rhythm] | None = None,
+        enter: str = "wystukaj rytm",
         say: Callable[[str], None] = print,
     ) -> None:
         self.selector = selector
         self.slots = slots
         self.ask = ask
-        self.tap = tap or tap_rhythm
+        self.capture = capture or tap_rhythm
+        self.prompt = self.PROMPT.format(enter=enter)
         self.say = say
-        self._answers: queue.Queue[str | Exception] = queue.Queue()
+        self._answers: queue.Queue[str | Rhythm | Exception] = queue.Queue()
         self._waiting = False
         self._index = 0
 
     def _worker(self) -> None:
         try:
-            text = self.ask(self.PROMPT)
-            if not text.strip():
-                text = self.tap(self.slots).as_string()
-            self._answers.put(text)
+            text = self.ask(self.prompt)
+            self._answers.put(text if text.strip() else self.capture(TAP_SLOTS))
         except EOFError:
             self._answers.put(JamFinished())
         except Exception as exc:  # blad ma dotrzec do petli glownej, a nie zginac w watku
@@ -142,12 +160,17 @@ class KeyboardInput:
         except queue.Empty:
             return None
         self._waiting = False
-        if isinstance(answer, Exception):
+        if isinstance(answer, Exception) and not isinstance(answer, ValueError):
             raise answer
         try:
-            plan = plan_from_text(answer, self.selector, slots=self.slots, index=self._index)
+            if isinstance(answer, ValueError):  # np. nic nie bylo slychac: pytamy jeszcze raz
+                raise answer
+            if isinstance(answer, Rhythm):
+                plan = human_plan(answer, slots=self.slots, index=self._index)
+            else:
+                plan = plan_from_text(answer, self.selector, slots=self.slots, index=self._index)
         except ValueError as exc:
-            self.say(f"Nie rozumiem: {exc}. Sprobuj jeszcze raz.")
+            self.say(f"Nie udalo sie: {exc}. Sprobuj jeszcze raz.")
             return None
         self._index += 1
         self.say(f"Gram: {plan.rhythm.as_string()}  ({plan.agent})")
@@ -330,9 +353,9 @@ class MidiOutput:
         self._closed = False
         for channel in range(16):
             if channel != 9:
-                self._port.send(
-                    mido.Message("program_change", program=cfg.program, channel=channel)
-                )
+                # muzyka oddajemy brzmieniem pianina (0), grzybnia ma wlasna barwe
+                program = 0 if channel == PLAYER_CHANNEL else cfg.program
+                self._port.send(mido.Message("program_change", program=program, channel=channel))
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
@@ -445,6 +468,8 @@ class LivePlayer(Listener):
         self._voices = voices or list(range(len(cfg.channels)))
         self._history = np.zeros((len(cfg.channels), 0))
         self._rhythm: Rhythm | None = None
+        #: tonacja i tempo ostatniej zagranej frazy; zanim ktos zagra, z konfiguracji
+        self._sonify = cfg.sonify
         self.chunk_s = self.NOTE_EVERY_S * speed
         #: ile sekund sygnalu minelo od ostatniej nuty
         self._since_note_s = 0.0
@@ -456,18 +481,34 @@ class LivePlayer(Listener):
 
     def _voice(self, position: int) -> int:
         """Kanal MIDI glosu; 9 pomijamy, bo to perkusja."""
-        channel = position % min(self.cfg.sonify.channel_voices, 15)
+        channel = position % min(self.cfg.sonify.channel_voices, PLAYER_CHANNEL - 1)
         return channel if channel < 9 else channel + 1
 
     def on_rhythm(self, plan: TurnPlan) -> None:
         """Zagraj wybrany rytm od razu, w tempie dla ucha."""
-        self._rhythm = plan.rhythm
-        self._play(self._rhythm_notes())
+        self._take(plan.rhythm)
+        self._play(self._lead()[0])
 
-    def _rhythm_notes(self) -> list[Note]:
-        if self._rhythm is None:
-            return []
-        return rhythm_to_notes(self._rhythm, slot_s=TAP_SLOT_S, repeats=1, speedup=1.0)
+    def _take(self, rhythm: Rhythm) -> None:
+        self._rhythm = rhythm
+        if rhythm.phrase is not None:
+            self._sonify = rhythm.phrase.sonify_config(self.cfg.sonify, len(rhythm))
+
+    def _lead(self) -> tuple[list[Note], float]:
+        """To, na co grzybnia odpowiada, i po ilu sekundach moze wejsc odpowiedz."""
+        rhythm = self._rhythm
+        if rhythm is None:
+            return [], 0.0
+        beat = 60.0 / self._sonify.tempo_bpm
+        if rhythm.phrase is not None:
+            # odpowiedz wchodzi na miare, a nie w srodku wybrzmiewania
+            length = float(np.ceil(rhythm.phrase.duration_s / beat)) * beat
+            return phrase_to_notes(rhythm.phrase), length
+        head = Rhythm(rhythm.name, rhythm.pattern[:TAP_SLOTS])
+        if len(rhythm) % TAP_SLOTS == 0 and head.tiled(len(rhythm)).pattern == rhythm.pattern:
+            rhythm = head  # wystukany rytm wypelnia siatke powtorzeniami: raz wystarczy
+        notes = rhythm_to_notes(rhythm, slot_s=TAP_SLOT_S, repeats=1, speedup=1.0)
+        return notes, len(rhythm) * TAP_SLOT_S
 
     def on_block(self, phase: str, block: Block, phase_offset_s: float) -> None:
         # W czasie impulsow i tuz po nich napiecie to artefakt elektroniki.
@@ -487,7 +528,7 @@ class LivePlayer(Listener):
     def _live_notes(self, rate: float) -> list[Note]:
         notes = []
         for position, i in enumerate(self._voices):
-            frame = live_frame(self._history[i], rate, cfg=self.cfg.sonify)
+            frame = live_frame(self._history[i], rate, cfg=self._sonify)
             if frame["velocity"] <= 0:
                 continue
             notes.append(
@@ -506,10 +547,9 @@ class LivePlayer(Listener):
         """Koniec sluchania: rytm, a po nim odpowiedz grzybni jako fraza."""
         rate = listen.sample_rate_hz
         guard = min(int(round(self.cfg.analysis.guard_s * rate)), listen.n_samples - 1)
-        self._rhythm = rhythm
-        lead = self._rhythm_notes()
-        offset = len(self._rhythm) * TAP_SLOT_S if self._rhythm is not None else 0.0
-        phrase = []
+        self._take(rhythm)
+        lead, offset = self._lead()
+        phrase: list[Note] = []
         for position, i in enumerate(self._voices):
             x = listen.samples[i][guard:]
             if not np.isfinite(x).any():
@@ -518,25 +558,14 @@ class LivePlayer(Listener):
                 signal_to_notes(
                     detrend(x, rate, self.cfg.analysis.detrend_window_s),
                     rate,
-                    cfg=self.cfg.sonify,
+                    cfg=self._sonify,
                     channel=self._voice(position),
                     source=self.cfg.channels[i].name,
                 )
             )
-        self._play(
-            lead
-            + [
-                Note(
-                    t_s=n.t_s + offset,
-                    duration_s=n.duration_s,
-                    midi_note=n.midi_note,
-                    velocity=n.velocity,
-                    channel=n.channel,
-                    source=n.source,
-                )
-                for n in phrase
-            ]
-        )
+        if self._sonify is not self.cfg.sonify:
+            phrase = snap_to_beat(phrase, 60.0 / self._sonify.tempo_bpm / 2)
+        self._play(lead + [replace(n, t_s=n.t_s + offset) for n in phrase])
 
     def close(self) -> None:
         for out in self.outputs:

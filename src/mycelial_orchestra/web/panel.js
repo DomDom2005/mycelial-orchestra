@@ -110,7 +110,7 @@ const HANDLERS = {
     showEar();
   },
   controls(m) {
-    Object.assign(S, { queue: m.queue, autopilot: m.autopilot, stopping: m.stopping });
+    Object.assign(S, { queue: m.queue, phrases: m.phrases, autopilot: m.autopilot, stopping: m.stopping });
     showControls();
   },
   alert(m) {
@@ -194,14 +194,26 @@ function build() {
   if (S.ear) $("turns-note").textContent = "Siła odpowiedzi w odchyleniach od typowej tury.";
   charts = S.channels.map((c, i) => makeChart(c, i));
   $("charts").replaceChildren(...charts.map((c) => c.root));
-  if (!cells.length) buildCells(S.slots);
+  if (!cells.length) buildCells(S.tap_slots);
 }
 
-function mini(pattern) {
-  const box = el("span", { className: "mini", role: "img" });
+// Rytm z palca powtarza sie co 8 pol, wiec wystarczy pokazac pierwsze 8.
+// Fraza z instrumentu ma 32 pola o roznej wysokosci, zaleznie od glosnosci.
+function mini(pattern, levels = "") {
+  if (pattern.startsWith("♪")) return el("span", {}, pattern.replace("♪", "♪ "));
+  const n = S.tap_slots;
+  if (pattern.length > n && !levels && pattern === pattern.slice(0, n).repeat(pattern.length / n)) {
+    pattern = pattern.slice(0, n);
+  }
+  const long = pattern.length > n;
+  const box = el("span", { className: long ? "mini long" : "mini", role: "img" });
   box.setAttribute("aria-label", pattern === "ai" ? "wybierze AI" : `rytm ${pattern}`);
   if (pattern === "ai") return el("span", {}, "AI");
-  for (const c of pattern) box.append(el("i", { className: c === "x" ? "x" : "" }));
+  [...pattern].forEach((c, i) => {
+    const cell = el("i", { className: c === "x" ? "x" : "" });
+    if (long && c === "x") cell.style.height = `${(16 * Number(levels[i] || 9)) / 9}px`;
+    box.append(cell);
+  });
   return box;
 }
 
@@ -218,7 +230,7 @@ function showTurns() {
     const live = t.response.live;
     const control = controlsMean(t.response);
     return el("tr", {},
-      el("td", {}, mini(t.pattern)),
+      el("td", {}, mini(t.pattern, t.levels)),
       el("td", {}, WHO[t.agent] ?? t.agent),
       el("td", {}, live == null ? "–" : signed(live)),
       el("td", {}, control == null ? "–" : signed(control)));
@@ -332,14 +344,18 @@ function followTaps() {
   showPad();
 }
 
-async function sendRhythm(text) {
-  if (!(await command("/api/rhythm", { pattern: text }))) return;
+const sendRhythm = (text) => send("/api/rhythm", { pattern: text });
+const sendPhrase = (name) => send("/api/phrase", { name });
+
+async function send(path, data) {
+  if (!(await command(path, data))) return false;
   const place = S.queue.length;
   note(S.now.waiting
     ? "Gram teraz."
     : place > 1
       ? `W kolejce na miejscu ${place}.`
       : `Przyjęte. Zagram za około ${clock(untilRhythm())}.`);
+  return true;
 }
 
 $("drum").addEventListener("pointerdown", (event) => { event.preventDefault(); tap(); });
@@ -348,7 +364,7 @@ $("drum").addEventListener("keydown", (event) => {
 });
 document.addEventListener("keydown", (event) => {
   if (event.code !== "Space" || event.repeat || event.target !== document.body) return;
-  if (S?.mode !== "play") return;
+  if (S?.mode !== "play" || !$("tapping").open) return;
   event.preventDefault();
   tap();
 });
@@ -371,21 +387,26 @@ function showControls() {
     box.replaceChildren("Czekają:", ...S.queue.map(mini),
       el("button", { type: "button", onclick: () => command("/api/clear") }, "Usuń wszystkie"));
   }
-  for (const id of ["drum", "ask-ai", "autopilot"]) $(id).disabled = Boolean(S.stopping || S.finished);
+  $("repertoire").hidden = !S.phrases.length;
+  $("chips").replaceChildren(...S.phrases.map((p) =>
+    el("button", { type: "button", disabled: Boolean(S.stopping || S.finished), onclick: () => sendPhrase(p.name) },
+      `♪ ${p.name} `, el("span", {}, p.key))));
+  for (const id of ["drum", "ask-ai", "autopilot", "mic", "midi", "upload", "draft-play"]) $(id).disabled = Boolean(S.stopping || S.finished);
   $("stop").disabled = Boolean(S.stopping || S.finished);
   if (S.stopping) $("stop").textContent = "Kończę po tej turze…";
   showPad();
 }
 
 // ------------------------------------------------------------------ dzwiek ---
+const PLAYER = 15; // kanal, na ktorym brzmi to, co zagral muzyk
 let audio = null;
 
-function voice(at, duration, frequency, volume, drum) {
+function voice(at, duration, frequency, volume, drum, plucked = false) {
   const gain = audio.context.createGain();
   gain.connect(audio.out);
-  const end = at + duration + (drum ? 0.05 : 1.2);
+  const end = at + duration + (drum ? 0.05 : plucked ? 0.25 : 1.2);
   gain.gain.setValueAtTime(0, at);
-  gain.gain.linearRampToValueAtTime(volume, at + (drum ? 0.003 : Math.min(0.15, duration / 3)));
+  gain.gain.linearRampToValueAtTime(volume, at + (drum || plucked ? 0.004 : Math.min(0.15, duration / 3)));
   gain.gain.exponentialRampToValueAtTime(0.0001, end);
   for (const [type, ratio, detune] of drum
     ? [["sine", 1, 0]]
@@ -402,28 +423,247 @@ function voice(at, duration, frequency, volume, drum) {
 }
 
 function playNotes(notes) {
-  if (!audio?.on) return;
+  if (!audio?.on || recorder) return; // mikrofon nie moze slyszec odpowiedzi grzybni
   const start = audio.context.currentTime + 0.05;
   for (const [t, duration, midi, velocity, channel] of notes) {
     const drum = channel === 9;
     voice(start + t, duration, drum ? 170 : 440 * 2 ** ((midi - 69) / 12),
-      (velocity / 127) * (drum ? 0.5 : 0.12), drum);
+      (velocity / 127) * (drum ? 0.5 : channel === PLAYER ? 0.2 : 0.12), drum, channel === PLAYER);
   }
 }
 
 const click = () => { if (audio?.on) voice(audio.context.currentTime, 0.05, 240, 0.4, true); };
 
-$("sound").onclick = async () => {
+$("sound").onclick = () => switchSound(!audio?.on);
+
+async function switchSound(on) {
   if (!audio) {
     const context = new AudioContext();
     const limiter = context.createDynamicsCompressor();
     limiter.connect(context.destination);
     audio = { context, out: limiter, on: false };
   }
-  audio.on = !audio.on;
+  audio.on = on;
   await (audio.on ? audio.context.resume() : audio.context.suspend());
   $("sound").setAttribute("aria-pressed", String(audio.on));
   $("sound").textContent = audio.on ? "Wyłącz dźwięk" : "Włącz dźwięk";
+}
+
+// -------------------------------------------------------------- instrumenty ---
+const END_SILENCE_MS = 2000;
+const HINT = $("instrument-note").textContent;
+const tell = (text) => { $("instrument-note").textContent = text; };
+let recorder = null;
+let draft = null;
+
+// Mikrofon przegladarka daje tylko stronie z tego komputera (127.0.0.1), a nie
+// z telefonu po http. Na telefonie zostaje wgranie nagrania z dyktafonu.
+$("mic").hidden = !navigator.mediaDevices?.getUserMedia;
+$("midi").hidden = !navigator.requestMIDIAccess;
+
+async function upload(path, body, type) {
+  tell("Rozpoznaję dźwięki…");
+  try {
+    const reply = await fetch(path, {
+      method: "POST", headers: { "Content-Type": type, "X-Myco-Key": key }, body,
+    });
+    const data = await reply.json();
+    if (!reply.ok) throw new Error(data.error);
+    showDraft(data.phrase);
+    tell(HINT);
+  } catch (error) {
+    tell(`Nie udało się: ${error.message}`);
+  }
+}
+
+// Kazde nagranie sprowadzamy do tego samego: mono, 16 bitow, stala czestotliwosc.
+async function sendRecording(blob) {
+  let sound;
+  try {
+    sound = await new OfflineAudioContext(1, 1, S.audio_rate).decodeAudioData(await blob.arrayBuffer());
+  } catch {
+    tell("Nie umiem odczytać tego pliku. Spróbuj m4a, mp3 albo wav.");
+    return;
+  }
+  const n = Math.min(sound.length, Math.floor(S.max_phrase_s * S.audio_rate));
+  const pcm = new DataView(new ArrayBuffer(2 * n));
+  const tracks = Array.from({ length: sound.numberOfChannels }, (_, c) => sound.getChannelData(c));
+  for (let i = 0; i < n; i++) {
+    const x = tracks.reduce((sum, t) => sum + t[i], 0) / tracks.length;
+    pcm.setInt16(2 * i, Math.max(-1, Math.min(1, x)) * 32767, true);
+  }
+  await upload("/api/audio", pcm.buffer, "application/octet-stream");
+}
+
+$("mic").onclick = async () => {
+  if (recorder) { stopRecording(); return; }
+  let stream;
+  try {
+    // ulepszacze mowy tna wybrzmiewanie strun, wiec je wylaczamy
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    });
+  } catch {
+    tell("Przeglądarka nie dała dostępu do mikrofonu. Zezwól na niego przy pasku adresu.");
+    return;
+  }
+  const chunks = [];
+  const context = new AudioContext();
+  const analyser = context.createAnalyser();
+  context.createMediaStreamSource(stream).connect(analyser);
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = (event) => chunks.push(event.data);
+  const limit = setTimeout(stopRecording, 60000);
+  const watch = setInterval(listen, 50);
+  recorder.onstop = () => {
+    clearTimeout(limit);
+    clearInterval(watch);
+    stream.getTracks().forEach((track) => track.stop());
+    context.close();
+    const type = recorder.mimeType;
+    recorder = null;
+    showRecording(false);
+    sendRecording(new Blob(chunks, { type }));
+  };
+  const samples = new Float32Array(analyser.fftSize);
+  const started = performance.now();
+  let peak = 0, room = 0, startedPlaying = 0, loudAt = 0;
+  function listen() {
+    analyser.getFloatTimeDomainData(samples);
+    const level = Math.sqrt(samples.reduce((sum, x) => sum + x * x, 0) / samples.length);
+    $("level").value = Math.min(1, level * 5);
+    const now = performance.now();
+    if (now - started < 400) { room = Math.max(room, level); return; }
+    if (!startedPlaying && level > Math.max(3 * room, 0.004)) startedPlaying = loudAt = now;
+    if (!startedPlaying) return;
+    peak = Math.max(peak, level);
+    if (level > Math.max(1.5 * room, 0.04 * peak)) loudAt = now;
+    if (now - loudAt > END_SILENCE_MS || now - startedPlaying > S.max_phrase_s * 1000) stopRecording();
+  }
+  recorder.start();
+  showRecording(true);
+};
+
+const stopRecording = () => { if (recorder?.state === "recording") recorder.stop(); };
+
+function showRecording(on) {
+  $("mic").classList.toggle("on", on);
+  $("mic").replaceChildren(el("b", {}, on ? "Słucham…" : "Nagraj gitarę"),
+    el("span", {}, on ? "kliknij, żeby skończyć" : "przez mikrofon"));
+  $("level").hidden = !on;
+  if (on) tell("Graj. Dwie sekundy ciszy kończą frazę.");
+}
+
+$("upload").onchange = async (event) => {
+  const [file] = event.target.files;
+  if (file) await sendRecording(file);
+  event.target.value = "";
+};
+
+// --- pianino MIDI: fraza zaczyna sie pierwszym klawiszem, konczy cisza ---
+let piano = null; // { notes, held, start, last } biezacej frazy
+
+$("midi").onclick = async () => {
+  let access;
+  try {
+    access = await navigator.requestMIDIAccess();
+  } catch {
+    tell("Przeglądarka nie dała dostępu do MIDI. Zezwól na nie przy pasku adresu.");
+    return;
+  }
+  const connect = () => {
+    const inputs = [...access.inputs.values()].filter((i) => i.state !== "disconnected");
+    for (const input of inputs) input.onmidimessage = onMidi;
+    $("midi").setAttribute("aria-pressed", String(inputs.length > 0));
+    $("midi").replaceChildren(
+      el("b", {}, inputs.length ? "Pianino gotowe" : "Nie widzę pianina"),
+      el("span", {}, inputs.length ? inputs.map((i) => i.name).join(", ") : "podłącz kabel i włącz je"));
+    if (inputs.length) tell("Graj na pianinie. Dwie sekundy ciszy kończą frazę.");
+  };
+  access.onstatechange = connect;
+  connect();
+};
+
+function onMidi({ data: [status, note, velocity], timeStamp }) {
+  const kind = status & 0xf0;
+  if ((kind !== 0x90 && kind !== 0x80) || (status & 0x0f) === 9 || S?.mode !== "play") return;
+  if (S.stopping || S.finished) return;
+  const down = kind === 0x90 && velocity > 0;
+  if (!piano) {
+    if (!down) return;
+    piano = { notes: [], held: new Map(), start: timeStamp, last: timeStamp };
+    piano.timer = setInterval(checkPiano, 100);
+  }
+  piano.last = timeStamp;
+  release(note, timeStamp);
+  if (down) piano.held.set(note, [timeStamp, velocity]);
+  tell(`Słucham pianina: ${piano.notes.length + piano.held.size} dźwięków…`);
+}
+
+function release(note, at) {
+  const held = piano.held.get(note);
+  if (!held) return;
+  piano.held.delete(note);
+  piano.notes.push([(held[0] - piano.start) / 1000, (at - held[0]) / 1000, note, held[1]]);
+}
+
+function checkPiano() {
+  const now = performance.now();
+  const done = !piano.held.size && now - piano.last > END_SILENCE_MS;
+  if (!done && now - piano.start < S.max_phrase_s * 1000) return;
+  clearInterval(piano.timer);
+  for (const note of [...piano.held.keys()]) release(note, now);
+  const { notes } = piano;
+  piano = null;
+  upload("/api/notes", JSON.stringify({ notes }), "application/json");
+}
+
+// --- co program uslyszal ---
+function showDraft(phrase) {
+  draft = phrase;
+  $("draft").hidden = !phrase;
+  if (!phrase) return;
+  $("draft-text").replaceChildren("Usłyszałem ", el("b", {}, phrase.key),
+    `, uderzeń: ${phrase.strokes}, ${fmt(phrase.duration)} s`);
+  drawRoll($("draft-roll"), phrase);
+}
+
+function drawRoll(canvas, phrase) {
+  const [w, h] = [canvas.clientWidth, canvas.clientHeight];
+  const ratio = devicePixelRatio || 1;
+  canvas.width = Math.round(w * ratio);
+  canvas.height = Math.round(h * ratio);
+  const g = canvas.getContext("2d");
+  g.scale(ratio, ratio);
+  const roll = h - 34;
+  const pitches = phrase.notes.map((n) => n[2]);
+  const low = Math.min(...pitches) - 1;
+  const high = Math.max(...pitches) + 1;
+  const row = Math.min(9, roll / (high - low + 1));
+  for (const [t, duration, pitch, velocity] of phrase.notes) {
+    g.fillStyle = `rgb(91 141 239 / ${0.35 + (0.65 * velocity) / 127})`;
+    g.fillRect((t / phrase.duration) * w, ((high - pitch) / (high - low + 1)) * roll,
+      Math.max(3, (duration / phrase.duration) * w - 1), row);
+  }
+  // na dole impulsy dla grzybni: wysokosc to sila, szerokosc to dlugosc
+  const slot = w / phrase.pattern.length;
+  g.fillStyle = "#34313f";
+  g.fillRect(0, h - 1, w, 1);
+  g.fillStyle = "#d08a1c";
+  [...phrase.pattern].forEach((c, i) => {
+    if (c !== "x") return;
+    const height = (22 * Number(phrase.levels[i])) / 9;
+    g.fillRect(i * slot, h - 1 - height, (slot * 0.8 * Number(phrase.tones[i])) / 9, height);
+  });
+  canvas.setAttribute("aria-label",
+    `Nuty frazy i impulsy dla grzybni, ${phrase.strokes} uderzeń, ${phrase.key}`);
+}
+
+$("draft-play").onclick = async () => { if (await sendPhrase(draft.name)) showDraft(null); };
+$("draft-drop").onclick = () => showDraft(null);
+$("draft-hear").onclick = async () => {
+  if (!audio?.on) await switchSound(true);
+  playNotes(draft.notes.map((n) => [...n, PLAYER]));
 };
 
 // ----------------------------------------------------------------- telefon ---

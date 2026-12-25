@@ -2,9 +2,9 @@
 
 [English](README.md) · **Polski**
 
-Oprogramowanie do eksperymentu, w którym człowiek gra rytm do grzybni boczniaka,
-jej sygnał napięciowy zamienia się w muzykę, a AI uczy się reakcji tej
-konkretnej próbki i dobiera kolejne rytmy. Obok żywej grzybni mierzymy zabitą
+Oprogramowanie do eksperymentu, w którym człowiek gra na gitarze albo pianinie do
+grzybni boczniaka, jej sygnał napięciowy zamienia się w muzykę w tej samej
+tonacji, a AI uczy się reakcji tej konkretnej próbki i dobiera kolejne frazy. Obok żywej grzybni mierzymy zabitą
 grzybnię i samo podłoże, żeby dało się odróżnić reakcję grzyba od reakcji
 elektroniki.
 
@@ -18,7 +18,7 @@ myco panel --simulate         # panel na żywo w przeglądarce, tura w 20 s
 myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 ```
 
-![Panel na żywo: świecąca grzybnia, wykresy napięcia i pole do wystukania rytmu](docs/images/panel.jpg)
+![Panel na żywo: świecąca grzybnia, wykresy napięcia i fraza nagrana przed chwilą na gitarze](docs/images/panel.jpg)
 
 ## Spis treści
 
@@ -26,7 +26,7 @@ myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 - [Szybki start](#szybki-start)
 - [Polecenia](#polecenia)
 - [Panel na żywo](#panel-na-żywo)
-- [Granie z klawiatury](#granie-z-klawiatury)
+- [Granie na instrumencie](#granie-na-instrumencie)
 - [Strażnik eksperymentu](#strażnik-eksperymentu)
 - [Grzybowe ucho](#grzybowe-ucho)
 - [Jak wygląda jedna tura](#jak-wygląda-jedna-tura)
@@ -49,8 +49,9 @@ myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 | Analiza | `analysis.py` | usuwanie dryfu, wykrywanie skoków, odpowiedź na turę |
 | Statystyka | `stats.py` | testy permutacyjne, delta Cliffa, bootstrap, poprawka BH |
 | Test pamięci | `drift.py` | porównanie dnia pierwszego z ostatnim |
-| Granie na żywo | `live.py` | rytm z klawiatury, głośnik, MIDI i nagranie w trakcie tur |
-| Panel na żywo | `panel.py`, `web/` | wykresy, świecąca grzybnia i wystukiwanie rytmu w przeglądarce, także w telefonie |
+| Instrumenty | `instruments.py`, `transcribe.py`, `phrase.py` | gitara z mikrofonu, pianino po MIDI, nuty → impulsy, tonacja i tempo |
+| Granie na żywo | `live.py` | odpowiedź w trakcie tur: głośnik, MIDI i nagranie |
+| Panel na żywo | `panel.py`, `web/` | wykresy, świecąca grzybnia i granie w przeglądarce, także w telefonie |
 | Strażnik | `guard.py`, `notify.py` | wykrywa awarie w trakcie zapisu i powiadamia telefon |
 | Grzybowe ucho | `ear.py` | zgaduje rytm z samej odpowiedzi, żywa grzybnia kontra kontrole |
 | Sonifikacja | `sonify.py` | sygnał → MIDI i WAV, bez zewnętrznego syntezatora |
@@ -98,8 +99,9 @@ pracy przez Wi-Fi zamiast `--port` podaj `--host 192.168.1.42`.
 | `myco demo` | cały eksperyment na symulatorze: dane, raport, MIDI, WAV |
 | `myco doctor` | czy układ odpowiada, jaki ma szum i rozdzielczość |
 | `myco listen` | etap 2: zapis bez bodźców przez zadaną liczbę godzin |
-| `myco panel` | jam session w przeglądarce, z rytmem z komputera albo telefonu |
-| `myco play` | jam session w terminalu, z rytmem z klawiatury |
+| `myco panel` | jam session w przeglądarce: pianino, gitara albo nagranie |
+| `myco play` | jam session w terminalu, z mikrofonem, pianinem MIDI albo klawiszem |
+| `myco phrase` | co program słyszy w nagraniu; zapisuje frazy dla AI |
 | `myco run` | etapy 4–6: tury z rytmem, AI na przemian z losowaniem |
 | `myco ear` | grzybowe ucho: czy z odpowiedzi da się odgadnąć rytm |
 | `myco notify` | ustawia powiadomienia strażnika na telefonie |
@@ -131,9 +133,11 @@ zaczyna się skok, po strzępkach biegnie błysk. Próg w miliwoltach jest taki 
 dla wszystkich pudełek, więc zabita grzybnia nie rozbłyska tylko dlatego, że jest
 cichsza.
 
-Rytm wystukujesz na dużym przycisku, poprawiasz na ośmiu polach i wysyłasz. Zagra
-w najbliższej turze, a kilka osób może ustawić się w kolejce. Gdy nikt nie gra,
-rytmy wybiera program, chyba że to odznaczysz. „Włącz dźwięk" uruchamia dźwięk w
+Zagraj frazę na gitarze albo pianinie (patrz
+[Granie na instrumencie](#granie-na-instrumencie)), sprawdź, co usłyszał program,
+i wyślij. Zabrzmi w najbliższej turze, a kilka osób może ustawić się w kolejce.
+Gdy nikt nie gra, wybiera program, chyba że to odznaczysz. Bez instrumentu rytm
+można wystukać pod „Wystukaj sam rytm". „Włącz dźwięk" uruchamia dźwięk w
 przeglądarce, więc słychać go też w telefonie.
 
 **Na telefonie:** kliknij „Otwórz na telefonie" i zeskanuj kod QR. Telefon musi
@@ -147,27 +151,89 @@ komputerze.
 
 <img src="docs/images/panel-phone.jpg" alt="Panel na telefonie" width="300">
 
-## Granie z klawiatury
+## Granie na instrumencie
 
 ```bash
-pip install -e ".[live]"                          # głośnik; MIDI: ".[midi]"
-myco play --simulate --speed 60 --sound speaker   # próba bez sprzętu, tura w 20 s
-myco play --host 192.168.1.42 --sound speaker     # z prawdziwą grzybnią
+myco panel --simulate            # wszystko poniżej działa w przeglądarce
 ```
 
-W fazie ciszy program pyta o rytm. Enter pozwala go wystukać dowolnym klawiszem
-w takt odliczania, można też wpisać wzór (`x..x..x.`), `ai` (rytm dobiera AI),
-`cisza` albo `koniec`. Zapis trwa w czasie namysłu, więc cisza tylko się
-wydłuża.
+| Instrument | Jak go podłączyć |
+|------------|------------------|
+| **Pianino z USB (MIDI)** | podłącz kabel, kliknij „Podłącz pianino" i graj |
+| **Gitara, pianino akustyczne** | kliknij „Nagraj gitarę" i graj do mikrofonu laptopa |
+| **Nagranie z telefonu** | „Albo wgraj nagranie" przyjmuje m4a, mp3 i wav |
 
-Słychać trzy rzeczy: wybrany rytm, pojedyncze dźwięki z bieżącego poziomu
-napięcia, a po fazie słuchania całą odpowiedź przyspieszoną 30 razy. W czasie
+Fraza trwa do 30 sekund i kończy się po dwóch sekundach ciszy, więc podczas
+grania nie trzeba dotykać komputera. Program pokazuje, co usłyszał: nuty,
+tonację i impulsy, które wyśle. „Posłuchaj" odtwarza to na próbę, a „Zagraj to
+grzybni" wysyła. MIDI w przeglądarce wymaga Chrome albo Edge. Mikrofon i MIDI
+działają tylko na komputerze, na którym chodzi program, bo przeglądarki nie dają
+ich stronom otwartym po zwykłym HTTP. Na telefonie nagraj się dyktafonem i wgraj
+plik.
+
+**Co trafia do grzybni.** Grzybnia nie ma uszu, więc muzyka zamienia się w
+impulsy:
+
+| W muzyce | W impulsach |
+|----------|-------------|
+| kiedy zaczyna się dźwięk | kiedy pada impuls |
+| głośność | napięcie impulsu, od 4/9 do pełnej amplitudy |
+| wysokość (w akordzie: najgłośniejszego dźwięku) | długość impulsu, od 1/3 (wysoki) do pełnej (niski) |
+
+Fraza trafia na 32 pola i zostaje rozciągnięta do dwóch minut, czyli tyle samo,
+ile bodziec trwał dotąd. Nie potrzebujesz metronomu: program sam znajduje siatkę,
+która najlepiej pasuje do gry. Głośność i wysokość mogą impuls tylko osłabić,
+nigdy przekroczyć napięcia i długości z konfiguracji.
+
+**Odpowiedź.** Grzybnia reaguje w minutach, więc gracie na zmianę. Po fazie
+słuchania słychać Twoją frazę, a po niej odpowiedź przyspieszoną 30 razy, w tej
+samej tonacji, rejestrze i tempie. Tonację i skalę wybiera program na podstawie
+Twojej gry. Od napięcia grzybni zależy, który dźwięk skali zabrzmi, kiedy i jak
+głośno.
+
+**Twój repertuar.** Każda wysłana fraza zapisuje się w katalogu `frazy/` sesji i
+pojawia się pod „Twoje frazy"; kliknięcie gra ją jeszcze raz. Powtórki są ważne:
+jedna tura niewiele mówi, a dziesięć tur tego samego riffu da się uśrednić. Od
+trzech fraz AI wybiera tylko spośród nich. Pełny eksperyment na Twojej muzyce, z
+losowaniem do porównania i zabitą grzybnią jako kontrolą:
+
+```bash
+myco phrase riff1.wav piosenka.mid --save frazy --listen odsluch   # sprawdź, co słyszy
+myco run --port COM3 --phrases frazy --turns 36 --days 3 --out data/moja-muzyka
+```
+
+Na symulatorze, przy dziesięciu wymyślonych frazach i 150 turach, wybory AI były
+w drugiej połowie lepsze od losowych o 0,45 odchylenia standardowego (40
+przebiegów, błąd standardowy 0,10; co piąty przebieg wyszedł ujemny). To mniej
+niż przy gotowych rytmach. Im bardziej różne frazy, tym większy wybór ma AI.
+
+**W terminalu:**
+
+```bash
+pip install -e ".[live,midi]"                     # mikrofon, głośnik, MIDI
+myco play --host 192.168.1.42 --input midi --sound speaker
+```
+
+`--input mic` słucha mikrofonu, a `--input keys` pozwala stukać w klawisz.
+Zamiast grać można wpisać wzór (`x..x..x.`), nazwę frazy, `ai`, `cisza` albo
+`koniec`. Zapis trwa w czasie grania i namysłu, więc cisza tylko się wydłuża.
+Przy mikrofonie załóż słuchawki, bo inaczej usłyszy on także grzyba.
+
+Między frazami słychać pojedyncze dźwięki z bieżącego poziomu napięcia. W czasie
 impulsów i minutę po nich instrument milczy, bo wtedy grałaby elektronika.
 `--record plik.wav` zapisuje to, co słychać. `--sound` i `--record` działają też
 w `myco run` i `myco listen`.
 
-Rytmy człowieka mają w danych osobną etykietę (`human`) i nie wchodzą do
+Tury człowieka mają w danych osobną etykietę (`human`) i nie wchodzą do
 porównania AI z losowaniem.
+
+**Jak dobrze słyszy.** Na próbnych frazach zagranych brzmieniami z próbek
+pianina i gitary program prawie zawsze znajdował początki dźwięków (98–100%), a
+nuty melodii w 97–99% przypadków. Gitara elektryczna często dostawała dodatkowe
+nuty oktawę wyżej. W akordach program znajduje około jednej trzeciej dźwięków,
+zwykle dość, żeby podać tonację. Nie był jeszcze sprawdzony na prawdziwym
+instrumencie w prawdziwym pokoju. Nuty z pianina MIDI przychodzą dokładnie tak,
+jak zostały zagrane.
 
 ## Strażnik eksperymentu
 
@@ -267,7 +333,8 @@ odcięcia porównanie grup mierzyłoby elektronikę, a nie grzybnię — widać 
 na symulatorze, gdzie zabita grzybnia „odpowiadała" mocniej niż żywa.
 
 Rytm to osiem pól po 5 sekund, powtórzone trzy razy, czyli równo 120 sekund,
-tyle co faza bodźca. Uderzenie jest dwufazowym impulsem ±0,5 V.
+tyle co faza bodźca. Uderzenie jest dwufazowym impulsem ±0,5 V. Fraza z
+instrumentu ma 32 pola po 3,75 sekundy, grane raz, czyli też 120 sekund.
 
 ## Jak liczymy odpowiedź
 
@@ -380,7 +447,9 @@ Do grzybni idzie prąd, więc te zasady nie są formalnością.
 
 1. **Nic z gniazdka.** ESP32 zasilany z powerbanku, laptop na baterii. Zasilacz
    impulsowy w torze pomiarowym to zakłócenia 50 Hz i potencjalny prąd upływu
-   przez próbkę.
+   przez próbkę. **Pianino na kablu USB też się liczy:** jeśli działa z zasilacza,
+   łączy laptopa z gniazdkiem. Wtedy podłącz ESP32 przez Wi-Fi (`--host`) i zasil
+   go z powerbanku albo zasil pianino bateriami.
 2. **Opornik 10 kΩ w każdej linii bodźca.** Przy 0,5 V ogranicza prąd do 50 µA
    nawet przy zwarciu elektrod. Program nie przyjmie konfiguracji z opornikiem
    poniżej 1 kΩ.
@@ -394,7 +463,7 @@ Do grzybni idzie prąd, więc te zasady nie są formalnością.
    Firmware nie pozwoli na impuls dłuższy niż 200 ms ani na więcej niż 10%
    czasu z włączonym napięciem.
 5. **Nie dotykaj elektrod przy pracującym układzie.** Człowiek gra na
-   klawiaturze albo na padzie.
+   instrumencie albo klawiaturze, a nie na elektrodach.
 6. **Przerwanie jest natychmiastowe.** Ctrl+C kończy bieżącą turę i wysyła do
    układu polecenie `Z`, które gasi wyjścia i rozłącza multiplekser. Zamknięcie
    programu też to robi.
@@ -449,13 +518,16 @@ poprawiasz jeden plik, a testy pokażą, co przestało działać.
 
 - Jak zachowa się prawdziwy układ. Firmware się kompiluje, a protokół ma testy
   na udawanym układzie, ale nic nie działało jeszcze na fizycznym ESP32. Głośnik,
-  port MIDI i panel na fizycznym telefonie też nie były sprawdzone; panel był
+  mikrofon, pianino MIDI i panel na fizycznym telefonie też nie były sprawdzone; panel był
   testowany w przeglądarce na symulatorze.
 - Czy grzybnia w ogóle odpowie na ±0,5 V. Dlatego symulator ma przełącznik
   `--response-strength 0`: scenariusz „etap 4 się nie udał" musi przechodzić
   przez cały program tak samo, bez wywrotki.
 - Czy mocniejszy bodziec okaże się potrzebny, i czy wygra impuls elektryczny,
   czy stukanie (`mode = "tap"`). Oba tryby są zaimplementowane.
+- Czy głośność i wysokość zamienione na napięcie i długość impulsu cokolwiek dla
+  grzybni znaczą. Symulator reaguje na głośność, a wysokość pomija; jedno i
+  drugie to założenie. AI patrzy tylko na rytm frazy.
 - Które cechy rytmu są dla grzybni istotne. Lista cech jest zgadywana; jeśli
   prawdziwa grzybnia reaguje na coś innego, dopisz cechę w `rhythms.py`.
 - Jaka skala i brzmienie będą brzmieć dobrze. `--scale` ma sześć skal do wyboru.
@@ -484,7 +556,10 @@ src/mycelial_orchestra/
     stats.py                  testy permutacyjne i miary efektu
     drift.py                  test pamięci, AI kontra losowanie
     ai/                       model, agenci, plan tur
-    live.py                   granie na żywo: klawiatura, głośnik, MIDI
+    transcribe.py             nagranie gitary albo pianina → nuty
+    phrase.py                 fraza: tonacja, tempo, impulsy dla grzybni
+    instruments.py            mikrofon, pianino MIDI, repertuar
+    live.py                   granie na żywo: pytanie w terminalu, głośnik, MIDI
     panel.py, web/            panel na żywo: serwer i strona
     guard.py                  wykrywanie awarii w trakcie zapisu
     notify.py                 powiadomienia na telefon (ntfy)

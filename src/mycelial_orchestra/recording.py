@@ -58,6 +58,9 @@ class TurnRecord:
     notes: str = ""
     #: kanaly z awaria: ich odpowiedz jest zapisana, ale AI sie na niej nie uczylo
     ignored: list[str] = field(default_factory=list)
+    #: sila i dlugosc impulsow zagranej frazy (cyfry 0-9); puste = wszystkie pelne
+    levels: str = ""
+    tones: str = ""
 
     def to_json(self) -> dict[str, Any]:
         return asdict(self)

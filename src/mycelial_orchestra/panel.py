@@ -21,7 +21,7 @@ import socket
 import threading
 import time
 from collections import deque
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -32,21 +32,29 @@ from urllib.parse import parse_qs, urlsplit
 import numpy as np
 
 from .ai.selector import RhythmSelector, TurnPlan
-from .config import ExperimentConfig
+from .config import TAP_SLOTS, ExperimentConfig
 from .devices.base import Block
 from .ear import GROUP_LABELS, LiveEar
 from .experiment import TurnOutcome
 from .guard import Alert
+from .instruments import PhraseBook
 from .listeners import Listener
-from .live import JamFinished, plan_from_text
+from .live import JamFinished, human_plan, plan_from_text
+from .phrase import MAX_PHRASE_S, Phrase, notes_from_rows
 from .rhythms import Rhythm
 from .sonify import Note
+from .transcribe import ANALYSIS_RATE_HZ, transcribe
 
 Mode = Literal["play", "run", "listen", "ear"]
 
 DEFAULT_PORT = 8765
 #: Ile rytmow moze czekac na zagranie.
 MAX_QUEUE = 8
+#: Ile rozpoznanych fraz czeka na decyzje "zagraj" albo "jeszcze raz".
+MAX_DRAFTS = 8
+#: Nagranie z przegladarki: 16 bitow, mono, `ANALYSIS_RATE_HZ`.
+MAX_AUDIO_BYTES = int(2 * ANALYSIS_RATE_HZ * MAX_PHRASE_S) + 2
+MAX_NOTES_BYTES = 100_000
 _ASSETS = {
     "/": ("panel.html", "text/html; charset=utf-8"),
     "/panel.css": ("panel.css", "text/css; charset=utf-8"),
@@ -144,7 +152,10 @@ class PanelHub(Listener):
         self._lock = threading.RLock()
         self.autopilot = True
         self.stop_requested = False
-        self._queue: deque[str] = deque()
+        self._queue: deque[str | Phrase] = deque()
+        #: repertuar sesji; bez niego panel przyjmuje tylko rytmy
+        self.book: PhraseBook | None = None
+        self._drafts: dict[str, tuple[Phrase, np.ndarray | None]] = {}
         self.finished = False
 
     # -- rozsylanie --------------------------------------------------------
@@ -199,6 +210,10 @@ class PanelHub(Listener):
                 },
                 "guard_s": cfg.analysis.guard_s,
                 "slots": cfg.stimulus.slots,
+                "tap_slots": min(TAP_SLOTS, cfg.stimulus.slots),
+                "max_phrase_s": MAX_PHRASE_S,
+                "audio_rate": ANALYSIS_RATE_HZ,
+                "phrases": self._repertoire(),
                 "slot_s": cfg.stimulus.slot_s,
                 "repeats": cfg.stimulus.repeats,
                 "stimulus": cfg.stimulus.mode,
@@ -210,7 +225,7 @@ class PanelHub(Listener):
                 "now": dict(self._now),
                 "rhythm": self._rhythm,
                 "autopilot": self.autopilot,
-                "queue": list(self._queue),
+                "queue": self._queue_view(),
                 "ear": self._ear_state(),
                 "finished": self.finished,
             }
@@ -259,12 +274,14 @@ class PanelHub(Listener):
             self._rhythm = {
                 "name": plan.rhythm.name,
                 "pattern": plan.rhythm.as_string(),
+                "levels": plan.rhythm.levels_text,
+                "phrase": plan.rhythm.phrase is not None,
                 "agent": plan.agent,
                 "t": start,
                 "end": start + self.config.stimulus.pattern_duration_s,
             }
             self._marks.append(self._rhythm)
-            self._send("rhythm", rhythm=self._rhythm, queue=list(self._queue))
+            self._send("rhythm", rhythm=self._rhythm, queue=self._queue_view())
 
     def on_turn_end(self, outcome: TurnOutcome, baseline: Block, listen: Block) -> None:
         cfg = self.config
@@ -277,6 +294,8 @@ class PanelHub(Listener):
             "index": outcome.record.index,
             "name": outcome.plan.rhythm.name,
             "pattern": outcome.plan.rhythm.as_string(),
+            "levels": outcome.plan.rhythm.levels_text,
+            "phrase": outcome.plan.rhythm.phrase is not None,
             "agent": outcome.plan.agent,
             "response": {g: round(float(np.mean(z)), 2) for g, z in by_group.items()},
         }
@@ -330,6 +349,63 @@ class PanelHub(Listener):
             },
         }
 
+    # -- frazy z instrumentu -----------------------------------------------
+    def _queue_view(self) -> list[str]:
+        """Kolejka dla strony: wzor rytmu, `ai` albo `♪` z nazwa frazy."""
+        return [q if isinstance(q, str) else f"♪{q.name}" for q in self._queue]
+
+    def _repertoire(self) -> list[dict[str, str]]:
+        phrases = self.book.phrases() if self.book is not None else []
+        return [{"name": p.name, "key": p.key().name} for p in phrases]
+
+    def use_book(self, book: PhraseBook) -> None:
+        """Podlacz repertuar i pokaz go stronom, ktore juz sa otwarte."""
+        self.book = book
+        self._send_controls()
+
+    def _need_book(self) -> PhraseBook:
+        if self.mode != "play" or self.book is None:
+            raise ValueError("w tym trybie panel nie przyjmuje fraz")
+        return self.book
+
+    def hear_audio(self, pcm: bytes) -> dict[str, Any]:
+        """Rozpoznaj nagranie z przegladarki; do grzybni trafi dopiero po `/api/phrase`."""
+        book = self._need_book()
+        audio = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2") / 32768.0
+        notes = transcribe(audio, ANALYSIS_RATE_HZ)
+        return self._draft(Phrase.from_notes(book.new_name(), notes), audio)
+
+    def hear_notes(self, rows: Any) -> dict[str, Any]:
+        """Nuty z pianina MIDI podlaczonego do przegladarki."""
+        book = self._need_book()
+        return self._draft(Phrase.from_notes(book.new_name(), notes_from_rows(rows)), None)
+
+    def _draft(self, phrase: Phrase, audio: np.ndarray | None) -> dict[str, Any]:
+        rhythm = phrase.to_rhythm(self.config.stimulus.slots)
+        with self._lock:
+            self._drafts[phrase.name] = (phrase, audio)
+            while len(self._drafts) > MAX_DRAFTS:
+                self._drafts.pop(next(iter(self._drafts)))
+        return {
+            **phrase.to_dict(),
+            "duration": round(phrase.duration_s, 2),
+            "strokes": len(phrase.strokes()),
+            "pattern": rhythm.as_string(),
+            "levels": rhythm.levels_text,
+            "tones": rhythm.tones_text,
+        }
+
+    def _chosen_phrase(self, name: str) -> Phrase:
+        """Fraza z repertuaru albo swiezo rozpoznana; ta druga trafia do repertuaru."""
+        book = self._need_book()
+        if name in self._drafts:
+            phrase, audio = self._drafts.pop(name)
+            book.add(phrase, audio)
+        found = book.get(name)
+        if found is None:
+            raise ValueError("nie znam tej frazy, zagraj ja jeszcze raz")
+        return found
+
     # -- polecenia z przegladarki ------------------------------------------
     def command(self, path: str, data: dict[str, Any]) -> None:
         """Wykonaj polecenie z panelu; ValueError, gdy nie ma sensu."""
@@ -340,11 +416,11 @@ class PanelHub(Listener):
                 text = str(data.get("pattern", ""))
                 if text != "ai":
                     rhythm = Rhythm.from_string("panel", text)
-                    if len(rhythm) != self.config.stimulus.slots:
-                        raise ValueError(f"rytm musi miec {self.config.stimulus.slots} pol")
-                if len(self._queue) >= MAX_QUEUE:
-                    raise ValueError("kolejka jest pelna, poczekaj na swoja kolej")
-                self._queue.append(text)
+                    if len(rhythm) not in (TAP_SLOTS, self.config.stimulus.slots):
+                        raise ValueError(f"rytm musi miec {TAP_SLOTS} pol")
+                self._enqueue(lambda: text)
+            elif path == "/api/phrase":
+                self._enqueue(lambda: self._chosen_phrase(str(data.get("name", ""))))
             elif path == "/api/clear":
                 self._queue.clear()
             elif path == "/api/autopilot":
@@ -353,15 +429,25 @@ class PanelHub(Listener):
                 self.stop_requested = True
             else:
                 raise ValueError("nie ma takiego polecenia")
+            self._send_controls()
+
+    def _send_controls(self) -> None:
+        with self._lock:
             self._send(
                 "controls",
-                queue=list(self._queue),
+                queue=self._queue_view(),
+                phrases=self._repertoire(),
                 autopilot=self.autopilot,
                 stopping=self.stop_requested,
             )
 
-    def next_request(self) -> str | None:
-        """Nastepny rytm z kolejki albo None."""
+    def _enqueue(self, take: Callable[[], str | Phrase]) -> None:
+        if len(self._queue) >= MAX_QUEUE:
+            raise ValueError("kolejka jest pelna, poczekaj na swoja kolej")
+        self._queue.append(take())
+
+    def next_request(self) -> str | Phrase | None:
+        """Nastepny rytm albo fraza z kolejki albo None."""
         with self._lock:
             return self._queue.popleft() if self._queue else None
 
@@ -377,11 +463,12 @@ class PanelInput:
     def __call__(self) -> TurnPlan | None:
         if self.hub.stop_requested:
             raise JamFinished
-        text = self.hub.next_request()
-        if text is not None:
-            plan = plan_from_text(
-                text, self.selector, slots=self.hub.config.stimulus.slots, index=self._index
-            )
+        request = self.hub.next_request()
+        slots = self.hub.config.stimulus.slots
+        if isinstance(request, Phrase):
+            plan = human_plan(request.to_rhythm(slots), slots=slots, index=self._index)
+        elif request is not None:
+            plan = plan_from_text(request, self.selector, slots=slots, index=self._index)
         elif self.hub.autopilot:
             plan = self.selector.next_turn()
         else:
@@ -526,23 +613,35 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "nie ma takiej strony"})
 
         def do_POST(self) -> None:  # noqa: N802
+            path = urlsplit(self.path).path
             length = int(self.headers.get("Content-Length") or 0)
-            if length > 1000:
+            limit = {"/api/audio": MAX_AUDIO_BYTES, "/api/notes": MAX_NOTES_BYTES}.get(path, 1000)
+            if not 0 <= length <= limit:
                 self.close_connection = True
                 self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "za duzo danych"})
+                return
+            if length > 1000 and not self._allowed(self.headers.get("X-Myco-Key", "")):
+                self.close_connection = True  # duzego nagrania bez klucza nawet nie czytamy
                 return
             raw = self.rfile.read(length)
             if not self._allowed(self.headers.get("X-Myco-Key", "")):
                 return
+            reply: dict[str, Any] = {"ok": True}
             try:
+                if path == "/api/audio":
+                    self._json(HTTPStatus.OK, {**reply, "phrase": hub.hear_audio(raw)})
+                    return
                 data = json.loads(raw or b"{}")
                 if not isinstance(data, dict):
                     raise ValueError("oczekiwano obiektu JSON")
-                hub.command(urlsplit(self.path).path, data)
+                if path == "/api/notes":
+                    reply["phrase"] = hub.hear_notes(data.get("notes"))
+                else:
+                    hub.command(path, data)
             except ValueError as exc:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             else:
-                self._json(HTTPStatus.OK, {"ok": True})
+                self._json(HTTPStatus.OK, reply)
 
         def _stream(self) -> None:
             self.send_response(HTTPStatus.OK)

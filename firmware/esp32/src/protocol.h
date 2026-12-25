@@ -10,9 +10,10 @@
 
 namespace mo {
 
-constexpr int kProtocolVersion = 2;
+constexpr int kProtocolVersion = 3;
 constexpr int kMaxChannels = 8;
 constexpr int kMaxSlots = 32;
+constexpr int kMaxLevel = 9;  // cyfra 9 = pelna amplituda i pelna dlugosc impulsu
 
 // Wartosc oznaczajaca "ten kanal nie odpowiedzial": w linii D idzie jako `nan`,
 // zeby komputer zapisal brak danych, a nie zmyslone zero.
@@ -31,7 +32,7 @@ constexpr int kMaxDutyPercent = 10;     // udzial czasu z wlaczonym napieciem
 enum class CommandKind : uint8_t {
   kNone = 0,
   kConfigure,   // C <token> <rate_mhz> <pga_code>
-  kStimulate,   // S <token> <maska> <mv> <pulse_ms> <slot_ms> <repeats> <pattern>
+  kStimulate,   // S <token> <maska> <mv> <pulse_ms> <slot_ms> <repeats> <pattern> [<sila> <dlugosc>]
   kStop,        // Z <token>
   kIdentify,    // I <token>
   kPing,        // P <token>
@@ -51,6 +52,11 @@ struct Command {
   int32_t repeats = 0;
   char pattern[kMaxSlots + 1] = {0};
   int32_t slots = 0;
+  // Cyfry 0-9 dla kazdego pola: jaka czesc amplitudy i dlugosci impulsu zagrac.
+  // Moga tylko zmniejszyc bodziec, wiec limity liczone dla pelnego zawsze
+  // wystarczaja. Pusty tekst = wszystkie uderzenia pelne.
+  char levels[kMaxSlots + 1] = {0};
+  char tones[kMaxSlots + 1] = {0};
   // wynik walidacji
   bool valid = false;
   char error[48] = {0};
@@ -61,6 +67,9 @@ Command parseCommand(const char* line);
 
 // Czy parametry bodzca mieszcza sie w limitach bezpieczenstwa.
 bool checkStimulusLimits(const Command& cmd, char* error, size_t error_len);
+
+// Czesc wartosci `full` wskazana cyfra z pola `slot`; nigdy wiecej niz `full`.
+int scaledByDigit(int full, const char* digits, int slot);
 
 // Udzial czasu z wlaczonym napieciem, w procentach (do kontroli limitu).
 int dutyPercent(int pulse_ms, int slot_ms);

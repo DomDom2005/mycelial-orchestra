@@ -16,7 +16,7 @@ Od ukladu do komputera::
 Od komputera do ukladu::
 
     C <token> <rate_mhz> <pga_code>        ustaw probkowanie i zakres
-    S <token> <maska> <mv> <pulse_ms> <slot_ms> <repeats> <pattern>
+    S <token> <maska> <mv> <pulse_ms> <slot_ms> <repeats> <pattern> [<sila> <dlugosc>]
     Z <token>                              natychmiast przerwij bodziec
     I <token>                              przedstaw sie
     P <token>                              ping
@@ -24,6 +24,8 @@ Od komputera do ukladu::
 Maska wskazuje pudelka: bit n to wyjscie n multipleksera, wiec 255 = pudelka
 0-7. Jedno polecenie gra ten sam rytm we wszystkich wskazanych pudelkach.
 Amplituda 0 oznacza stukanie silniczkiem zamiast impulsow elektrycznych.
+Sila i dlugosc to po jednej cyfrze na pole (9 = pelna wartosc, 0 = brak
+uderzenia); graja glosnosc i wysokosc dzwiekow frazy.
 
 Napiecia ida jako liczby calkowite w mikrowoltach, zeby uniknac bledow
 parsowania liczb zmiennoprzecinkowych po obu stronach.
@@ -39,7 +41,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Any
 
-PROTOCOL_VERSION = 2
+PROTOCOL_VERSION = 3
 
 
 class ProtocolError(ValueError):
@@ -151,6 +153,8 @@ def format_stimulus(
     slot_ms: int,
     repeats: int,
     pattern: str,
+    levels: str = "",
+    tones: str = "",
 ) -> str:
     if any(ch not in "x." for ch in pattern) or not pattern:
         raise ProtocolError("wzor rytmu moze zawierac tylko znaki 'x' i '.'")
@@ -160,7 +164,18 @@ def format_stimulus(
         raise ProtocolError("amplituda nie moze byc ujemna")
     if repeats < 1:
         raise ProtocolError("repeats musi byc co najmniej 1")
-    return f"S {token} {mask} {amplitude_mv} {pulse_ms} {slot_ms} {repeats} {pattern}"
+    line = f"S {token} {mask} {amplitude_mv} {pulse_ms} {slot_ms} {repeats} {pattern}"
+    if not levels and not tones:
+        return line
+    full = "".join("9" if ch == "x" else "0" for ch in pattern)
+    levels, tones = levels or full, tones or full
+    for digits in (levels, tones):
+        if len(digits) != len(pattern) or any(
+            not ("0" <= d <= "9") or (d != "0") != (ch == "x")
+            for d, ch in zip(digits, pattern, strict=True)
+        ):
+            raise ProtocolError("sila i dlugosc musza miec cyfre 1-9 w kazdym polu z uderzeniem")
+    return f"{line} {levels} {tones}"
 
 
 def format_stop(token: str) -> str:

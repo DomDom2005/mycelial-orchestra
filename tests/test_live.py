@@ -86,11 +86,11 @@ def test_klawiatura_pyta_do_skutku(selector: RhythmSelector) -> None:
         selector,
         slots=8,
         ask=lambda _prompt: next(answers),
-        tap=lambda _slots: Rhythm.from_string("x", "xx......"),
+        capture=lambda _slots: Rhythm.from_string("x", "xx......"),
         say=said.append,
     )
     assert _poll(source).rhythm.as_string() == "x......."
-    assert "Nie rozumiem" in said[0]
+    assert "Nie udalo sie" in said[0]
     assert _poll(source).rhythm.as_string() == "xx......"  # pusty Enter = wystukiwanie
     with pytest.raises(live.JamFinished):
         _poll(source)

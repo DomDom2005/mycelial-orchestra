@@ -5,6 +5,8 @@ from __future__ import annotations
 import http.client
 import json
 from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -15,8 +17,10 @@ from mycelial_orchestra.config import ExperimentConfig
 from mycelial_orchestra.devices.simulator import SimulatedMycelium
 from mycelial_orchestra.experiment import ExperimentRunner
 from mycelial_orchestra.guard import Alert
+from mycelial_orchestra.instruments import PhraseBook
 from mycelial_orchestra.live import JamFinished
 from mycelial_orchestra.panel import (
+    MAX_AUDIO_BYTES,
     MAX_QUEUE,
     PanelHub,
     PanelInput,
@@ -28,6 +32,7 @@ from mycelial_orchestra.panel import (
 )
 from mycelial_orchestra.rhythms import library
 from mycelial_orchestra.sonify import Note
+from mycelial_orchestra.transcribe import ANALYSIS_RATE_HZ
 
 
 @pytest.fixture
@@ -46,10 +51,15 @@ def _get(server: PanelServer, path: str) -> tuple[int, bytes]:
 
 
 def _post(
-    server: PanelServer, path: str, body: str, *, key: str = "klucz"
+    server: PanelServer, path: str, body: str | bytes, *, key: str = "klucz"
 ) -> tuple[int, dict[str, Any]]:
     conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5.0)
-    conn.request("POST", path, body=body.encode(), headers={"X-Myco-Key": key})
+    conn.request(
+        "POST",
+        path,
+        body=body.encode() if isinstance(body, str) else body,
+        headers={"X-Myco-Key": key},
+    )
     response = conn.getresponse()
     data = json.loads(response.read())
     conn.close()
@@ -159,6 +169,85 @@ def test_kod_qr_tylko_gdy_telefon_moze_wejsc(server: PanelServer) -> None:
     assert _get(server, "/phone.svg?k=klucz")[0] == 404
     assert qr_svg("http://192.168.1.2:8765/?k=abc").startswith(b"<?xml")
     assert len(qr_terminal("ntfy://ntfy.sh/abc").splitlines()) > 10
+
+
+# ----------------------------------------------------------------- frazy ---
+NOTES = '{"notes":[[0,0.4,57,90],[0.5,0.4,60,60],[1.0,0.4,64,90]]}'
+
+
+@pytest.fixture
+def jam(short_config: ExperimentConfig, tmp_path: Path) -> Iterator[PanelServer]:
+    cfg = replace(short_config, stimulus=short_config.stimulus.for_music())
+    selector = RhythmSelector([r.tiled(32) for r in library(size=6, seed=3)], cfg.ai)
+    hub = PanelHub(cfg)
+    hub.use_book(PhraseBook(selector, slots=32, folder=tmp_path / "frazy"))
+    with PanelServer(hub, port=0, key="klucz") as running:
+        yield running
+
+
+def test_fraza_z_pianina_czeka_na_zgode(jam: PanelServer, tmp_path: Path) -> None:
+    status, data = _post(jam, "/api/notes", NOTES)
+    phrase = data["phrase"]
+    assert status == 200
+    assert (phrase["name"], phrase["key"], phrase["strokes"]) == ("fraza-01", "a-moll", 3)
+    assert jam.hub.next_request() is None  # samo zagranie jeszcze nic nie wysyla
+    assert not (tmp_path / "frazy").exists()
+
+    assert _post(jam, "/api/phrase", '{"name":"fraza-01"}')[0] == 200
+    assert _post(jam, "/api/phrase", '{"name":"fraza-01"}')[0] == 200  # jeszcze raz to samo
+    snapshot = jam.hub.snapshot()
+    assert snapshot["queue"] == ["♪fraza-01", "♪fraza-01"]
+    assert snapshot["phrases"] == [{"name": "fraza-01", "key": "a-moll"}]
+    assert (tmp_path / "frazy" / "fraza-01.json").exists()
+    assert jam.hub.book is not None
+    plan = PanelInput(jam.hub, jam.hub.book.selector)()
+    assert plan is not None and plan.agent == "human"
+    assert plan.rhythm.levels_text == phrase["levels"]
+
+
+def test_nagranie_z_mikrofonu_przegladarki(jam: PanelServer, tmp_path: Path) -> None:
+    t = np.arange(ANALYSIS_RATE_HZ // 2) / ANALYSIS_RATE_HZ
+    tone = sum(np.sin(2 * np.pi * 220 * k * t) / k for k in (1, 2, 3, 4)) * np.exp(-6 * t) * 0.3
+    audio = np.concatenate([np.zeros(4000), np.tile(tone, 3)])
+    pcm = (audio * 32767).astype("<i2").tobytes()
+    status, data = _post(jam, "/api/audio", pcm)
+    assert status == 200
+    assert data["phrase"]["strokes"] == 3
+    assert _post(jam, "/api/phrase", json.dumps({"name": data["phrase"]["name"]}))[0] == 200
+    assert (tmp_path / "frazy" / "fraza-01.wav").exists()
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "status"),
+    [
+        ("/api/audio", b"\0" * 20_000, 400),
+        ("/api/audio", b"", 400),
+        ("/api/audio", b"\0" * (MAX_AUDIO_BYTES + 1), 413),
+        ("/api/notes", '{"notes":[]}', 400),
+        ("/api/notes", '{"notes":[[0,1,300,80]]}', 400),
+        ("/api/phrase", '{"name":"../../x"}', 400),
+    ],
+)
+def test_zla_fraza_dostaje_wyjasnienie(
+    jam: PanelServer, path: str, body: str | bytes, status: int
+) -> None:
+    got, data = _post(jam, path, body)
+    assert (got, bool(data["error"])) == (status, True)
+    assert jam.hub.next_request() is None
+
+
+def test_fraza_wymaga_klucza_i_trybu_grania(jam: PanelServer, server: PanelServer) -> None:
+    assert _post(jam, "/api/notes", NOTES, key="zly")[0] == 403
+    assert _post(jam, "/api/audio", b"\0" * 5000, key="zly")[0] == 403
+    assert _post(server, "/api/notes", NOTES)[0] == 400  # bez repertuaru
+
+
+def test_wystukany_rytm_wypelnia_siatke_frazy(jam: PanelServer) -> None:
+    assert _post(jam, "/api/rhythm", '{"pattern":"x..x..x."}')[0] == 200
+    assert jam.hub.book is not None
+    plan = PanelInput(jam.hub, jam.hub.book.selector)()
+    assert plan is not None
+    assert plan.rhythm.as_string() == "x..x..x." * 4
 
 
 # --------------------------------------------------------------- strumien ---

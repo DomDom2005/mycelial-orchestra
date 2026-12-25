@@ -5,6 +5,7 @@ Polecenia:
 * ``myco selftest``   - sprawdza, czy wszystko dziala (bez sprzetu)
 * ``myco demo``       - caly eksperyment na symulatorze: dane, raport, muzyka
 * ``myco listen``     - etap 2: nasluch bez bodzcow
+* ``myco app``        - panel we wlasnym oknie programu, bez przegladarki
 * ``myco panel``      - panel w przegladarce: wykresy, grzybnia, rytm z telefonu
 * ``myco play``       - jam session w terminalu: grasz na instrumencie, grzybnia odpowiada
 * ``myco phrase``     - co program slyszy w nagraniu gitary albo pianina
@@ -29,7 +30,7 @@ import json
 import sys
 import time
 import webbrowser
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,7 @@ from typing import Any
 import numpy as np
 
 from . import analysis, drift, report, sonify
+from . import app as desktop
 from .ai.selector import RhythmSelector
 from .config import TAP_SLOTS, ExperimentConfig, default_config, load_config
 from .devices.base import Device
@@ -141,11 +143,11 @@ def _speed(args: argparse.Namespace) -> float:
     speed = getattr(args, "speed", None)
     if speed is not None:
         return float(speed)
-    return 60.0 if args.command == "panel" else 1.0
+    return 60.0 if args.command in {"app", "panel"} else 1.0
 
 
 def _wants_panel(args: argparse.Namespace) -> bool:
-    return args.command == "panel" or getattr(args, "panel", False)
+    return args.command in {"app", "panel"} or getattr(args, "panel", False)
 
 
 def _wants_realtime(args: argparse.Namespace) -> bool:
@@ -193,7 +195,12 @@ class _Measurement:
 
 @contextlib.contextmanager
 def _measurement(
-    args: argparse.Namespace, cfg: ExperimentConfig, *, mode: Mode, ear: LiveEar | None = None
+    args: argparse.Namespace,
+    cfg: ExperimentConfig,
+    *,
+    mode: Mode,
+    ear: LiveEar | None = None,
+    on_panel: Callable[[PanelServer], None] | None = None,
 ) -> Iterator[_Measurement]:
     """Otworz uklad, zapis, straznika i to, o co poproszono w opcjach."""
     out = Path(args.out or f"data/{args.command}-{time.strftime('%Y%m%d-%H%M%S')}")
@@ -226,6 +233,8 @@ def _measurement(
             outputs.append(PanelSound(hub))
             server = stack.enter_context(PanelServer(hub, port=args.panel_port, lan=not args.local))
             _announce_panel(server, open_browser=not args.no_browser)
+            if on_panel is not None:
+                on_panel(server)
         if outputs:
             listeners.append(stack.enter_context(LivePlayer(cfg, outputs, speed=_speed(args))))
 
@@ -503,13 +512,31 @@ def cmd_play(args: argparse.Namespace) -> int:
 
 def cmd_panel(args: argparse.Namespace) -> int:
     """Jam session w przegladarce: frazy z instrumentu albo rytmy, reszte gra program."""
+    return _jam_panel(args)
+
+
+def cmd_app(args: argparse.Namespace) -> int:
+    """To samo co `myco panel`, ale we wlasnym oknie; jego zamkniecie konczy sesje."""
+    if args.shortcut:
+        name = desktop.create_shortcut([a for a in args.argv if a != "--shortcut"])
+        print(f"Na pulpicie jest skrot: {name}")
+        return 0
+    webview = desktop.load_webview()
+    window = desktop.AppWindow(lambda on_panel: _jam_panel(args, on_panel))
+    return window.run(webview, confirm_close=not _is_simulated(args))
+
+
+def _jam_panel(
+    args: argparse.Namespace, on_panel: Callable[[PanelServer], None] | None = None
+) -> int:
     cfg = _for_music(_config(args))
     selector = _jam_selector(args, cfg)
-    with _measurement(args, cfg, mode="play") as m:
+    with _measurement(args, cfg, mode="play", on_panel=on_panel) as m:
         assert m.hub is not None
         m.hub.use_book(_phrase_book(args, cfg, selector, m.writer.path))
         runner = m.runner(selector)
         runner.restore(m.writer.earlier_turns, planned=False)
+        m.hub.on_leave = runner.request_stop
         runner.play(PanelInput(m.hub, selector), max_turns=args.turns)
         summary = m.writer.meta["runner_summary"] = runner.summary()
     _print(summary, args.json)
@@ -868,16 +895,30 @@ def build_parser() -> argparse.ArgumentParser:
     add_session_options(p)
     p.set_defaults(func=cmd_play)
 
+    def add_jam_options(p: argparse.ArgumentParser) -> None:
+        add_config_options(p)
+        add_device_options(p)
+        add_sound_options(p)
+        add_session_options(p)
+        p.add_argument("--turns", type=int, help="ile tur (domyslnie az klikniesz koniec)")
+        add_phrases_option(p)
+        p.add_argument("--library", type=int, default=16, help="z ilu rytmow wybiera program")
+
     p = sub.add_parser("panel", help="panel w przegladarce: wykresy, grzybnia, rytm z telefonu")
-    add_config_options(p)
-    add_device_options(p)
-    add_sound_options(p)
-    add_session_options(p)
+    add_jam_options(p)
     add_panel_options(p, optional=False)
-    p.add_argument("--turns", type=int, help="ile tur (domyslnie az klikniesz koniec)")
-    add_phrases_option(p)
-    p.add_argument("--library", type=int, default=16, help="z ilu rytmow wybiera program")
     p.set_defaults(func=cmd_panel)
+
+    p = sub.add_parser("app", help="panel we wlasnym oknie programu, bez przegladarki")
+    add_jam_options(p)
+    p.add_argument("--panel-port", type=int, default=DEFAULT_PORT)
+    p.add_argument("--local", action="store_true", help="panel tylko na tym komputerze")
+    p.add_argument(
+        "--shortcut",
+        action="store_true",
+        help="nie otwieraj okna, tylko zrob na pulpicie skrot z pozostalymi opcjami (Windows)",
+    )
+    p.set_defaults(func=cmd_app, no_browser=True)
 
     p = sub.add_parser("phrase", help="co program slyszy w nagraniu gitary albo pianina")
     add_config_options(p)
@@ -952,6 +993,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    words = list(sys.argv[1:] if argv is None else argv)
+    args.argv = words[words.index(args.command) + 1 :]
     if not hasattr(args, "json"):
         args.json = False
     for stream in (sys.stdout, sys.stderr):  # stare konsole Windows nie znaja wszystkich znakow

@@ -38,6 +38,42 @@ jobs:
       - name: Testy jednostkowe
         run: pytest -q --durations=10
 
+  okno:
+    name: Okno programu (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - name: Instalacja
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e ".[dev,app]"
+      - name: Testy okna i panelu
+        run: pytest -q tests/test_app.py tests/test_panel.py
+      - name: Prawdziwe okno, MIDI i mikrofon
+        run: python tests/check_window.py
+      - name: Skrot na pulpicie
+        shell: pwsh
+        run: |
+          myco app --simulate --shortcut
+          $path = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Jam session z grzybem.lnk'
+          $link = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
+          $link | Format-List TargetPath, Arguments, WorkingDirectory, IconLocation
+          if (-not (Test-Path $link.TargetPath)) { exit 1 }
+          Start-Process $path
+          Start-Sleep 12
+          Get-Content "$HOME\.mycelial-orchestra\app.log"
+          $window = Get-Process pythonw | Where-Object MainWindowTitle -eq 'Jam session z grzybem'
+          if (-not $window) { exit 1 }
+          $window.CloseMainWindow() | Out-Null
+          if (-not $window.WaitForExit(20000)) { exit 1 }
+
   firmware:
     name: Protokol firmware (C++)
     runs-on: ubuntu-latest

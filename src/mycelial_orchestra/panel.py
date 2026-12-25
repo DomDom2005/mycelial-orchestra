@@ -18,6 +18,7 @@ import math
 import queue
 import secrets
 import socket
+import sys
 import threading
 import time
 from collections import deque
@@ -152,6 +153,9 @@ class PanelHub(Listener):
         self._lock = threading.RLock()
         self.autopilot = True
         self.stop_requested = False
+        self._left = False
+        #: wolane przy zamknieciu okna; przerywa tez czekanie na zerwane polaczenie
+        self.on_leave: Callable[[], None] | None = None
         self._queue: deque[str | Phrase] = deque()
         #: repertuar sesji; bez niego panel przyjmuje tylko rytmy
         self.book: PhraseBook | None = None
@@ -236,7 +240,16 @@ class PanelHub(Listener):
             self._rhythm = None
         self._send("turn", index=index)
 
+    def leave(self) -> None:
+        """Skoncz od razu, w srodku tury: grajacy zamknal okno programu."""
+        self.stop_requested = True
+        self._left = True
+        if self.on_leave is not None:
+            self.on_leave()
+
     def on_block(self, phase: str, block: Block, phase_offset_s: float) -> None:
+        if self._left:
+            raise JamFinished
         mv = np.round(block.samples * 1000.0, 4)
         artifact = phase == "stimulus" or (
             phase == "listen" and phase_offset_s < self.config.analysis.guard_s
@@ -559,6 +572,11 @@ class _Server(ThreadingHTTPServer):
     daemon_threads = True
     # W Windows SO_REUSEADDR pozwala dwom programom zajac ten sam port naraz.
     allow_reuse_address = False
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        """Zamknieta karta albo uspiony telefon to nie blad, reszte wypisz jak zwykle."""
+        if not isinstance(sys.exception(), ConnectionError):
+            super().handle_error(request, client_address)
 
 
 def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:

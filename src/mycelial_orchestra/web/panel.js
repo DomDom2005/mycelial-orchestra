@@ -1,6 +1,8 @@
 import { Colony } from "/colony.js";
 
-const key = new URLSearchParams(location.search).get("k") ?? "";
+const params = new URLSearchParams(location.search);
+const key = params.get("k") ?? "";
+const inApp = params.has("app"); // wlasne okno programu, bez paska adresu
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
@@ -127,7 +129,8 @@ const HANDLERS = {
     events.close();
     $("source").textContent = "Pomiar zakończony";
     $("phase").textContent = "Koniec";
-    $("remaining").textContent = "Wykresy zostają na ekranie, dane są zapisane na dysku.";
+    $("remaining").textContent = "Wykresy zostają na ekranie, dane są zapisane na dysku." +
+      (inApp ? " Aby zagrać jeszcze raz, zamknij okno i otwórz program ponownie." : "");
     showControls();
   },
 };
@@ -505,7 +508,10 @@ $("mic").onclick = async () => {
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
   } catch {
-    tell("Przeglądarka blokuje mikrofon. Kliknij ikonę po lewej stronie adresu, zezwól na mikrofon i spróbuj jeszcze raz.");
+    tell(inApp
+      ? "Nie mogę włączyć mikrofonu. Sprawdź, czy jest podłączony. Potem otwórz Ustawienia Windows, Prywatność i zabezpieczenia, " +
+        "Mikrofon, i zezwól na mikrofon aplikacjom klasycznym."
+      : "Przeglądarka blokuje mikrofon. Kliknij ikonę po lewej stronie adresu, zezwól na mikrofon i spróbuj jeszcze raz.");
     return;
   }
   const chunks = [];
@@ -569,8 +575,10 @@ $("midi").onclick = async () => {
   try {
     access = await navigator.requestMIDIAccess();
   } catch {
-    $("midi").replaceChildren(el("b", {}, "Pianino zablokowane"), el("span", {}, "przeglądarka nie dała dostępu"));
-    tell("Przeglądarka blokuje MIDI. Kliknij ikonę klawiszy po prawej stronie paska adresu albo ikonę " +
+    $("midi").replaceChildren(el("b", {}, "Pianino zablokowane"), el("span", {}, inApp ? "Windows nie dał dostępu" : "przeglądarka nie dała dostępu"));
+    tell(inApp
+      ? "Nie mogę otworzyć MIDI. Zamknij inne programy muzyczne, podłącz pianino jeszcze raz i kliknij ten przycisk ponownie."
+      : "Przeglądarka blokuje MIDI. Kliknij ikonę klawiszy po prawej stronie paska adresu albo ikonę " +
       "po lewej stronie adresu i zezwól na MIDI. Potem kliknij ten przycisk jeszcze raz, a jeśli to nie pomoże, odśwież stronę.");
     return;
   }

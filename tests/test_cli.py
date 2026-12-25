@@ -31,6 +31,7 @@ def test_pomoc_wymienia_wszystkie_polecenia() -> None:
         "doctor",
         "sessions",
         "panel",
+        "app",
         "ear",
         "notify",
         "phrase",

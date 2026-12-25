@@ -20,6 +20,7 @@ dependencies = [
 serial = ["pyserial>=3.5"]
 live = ["sounddevice>=0.4"]
 midi = ["python-rtmidi>=1.5"]
+app = ["pywebview>=6.2,<7"]
 plots = ["matplotlib>=3.8"]
 dev = ["pytest>=8", "ruff>=0.6", "pyserial>=3.5"]
 

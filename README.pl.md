@@ -52,6 +52,7 @@ myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 | Instrumenty | `instruments.py`, `transcribe.py`, `phrase.py` | gitara z mikrofonu, pianino po MIDI, nuty → impulsy, tonacja i tempo |
 | Granie na żywo | `live.py` | odpowiedź w trakcie tur: głośnik, MIDI i nagranie |
 | Panel na żywo | `panel.py`, `web/` | wykresy, świecąca grzybnia i granie w przeglądarce, także w telefonie |
+| Aplikacja | `app.py` | ten sam panel we własnym oknie, bez przeglądarki i terminala |
 | Strażnik | `guard.py`, `notify.py` | wykrywa awarie w trakcie zapisu i powiadamia telefon |
 | Grzybowe ucho | `ear.py` | zgaduje rytm z samej odpowiedzi, żywa grzybnia kontra kontrole |
 | Sonifikacja | `sonify.py` | sygnał → MIDI i WAV, bez zewnętrznego syntezatora |
@@ -99,6 +100,7 @@ pracy przez Wi-Fi zamiast `--port` podaj `--host 192.168.1.42`.
 | `myco demo` | cały eksperyment na symulatorze: dane, raport, MIDI, WAV |
 | `myco doctor` | czy układ odpowiada, jaki ma szum i rozdzielczość |
 | `myco listen` | etap 2: zapis bez bodźców przez zadaną liczbę godzin |
+| `myco app` | jam session we własnym oknie: pianino, gitara albo nagranie |
 | `myco panel` | jam session w przeglądarce: pianino, gitara albo nagranie |
 | `myco play` | jam session w terminalu, z mikrofonem, pianinem MIDI albo klawiszem |
 | `myco phrase` | co program słyszy w nagraniu; zapisuje frazy dla AI |
@@ -151,10 +153,31 @@ komputerze.
 
 <img src="docs/images/panel-phone.jpg" alt="Panel na telefonie" width="300">
 
+### Jako aplikacja
+
+```bash
+pip install -e ".[app]"          # raz
+myco app --simulate              # otwiera własne okno zamiast karty przeglądarki
+myco app --simulate --shortcut   # Windows: robi skrót na pulpicie
+```
+
+W oknie jest ten sam panel, a opcje są takie jak w `myco panel`. Pianino i
+mikrofon działają bez pytania o zgodę, bo okno pokazuje tylko stronę programu.
+Zamknięcie okna kończy sesję i program. Niedokończona tura przepada, a wszystko,
+co nagrano wcześniej, jest zapisane. Przy prawdziwej grzybni okno pyta przed
+zamknięciem. Widok na telefonie działa tak samo.
+
+Skrót uruchamia aplikację bez terminala i pamięta pozostałe opcje, na przykład
+`myco app --host 192.168.1.42 --shortcut`. Gdy coś pójdzie nie tak, okienko poda
+przyczynę, a szczegóły są w pliku `.mycelial-orchestra/app.log` w katalogu
+domowym. W Windows okno korzysta z WebView2, które jest częścią Windows 11. W
+Linuksie i macOS `pywebview` może wymagać [dodatkowych
+pakietów](https://pywebview.flowrl.com/guide/installation.html).
+
 ## Granie na instrumencie
 
 ```bash
-myco panel --simulate            # wszystko poniżej działa w przeglądarce
+myco panel --simulate            # albo: myco app --simulate
 ```
 
 | Instrument | Jak go podłączyć |
@@ -521,8 +544,8 @@ poprawiasz jeden plik, a testy pokażą, co przestało działać.
 
 - Jak zachowa się prawdziwy układ. Firmware się kompiluje, a protokół ma testy
   na udawanym układzie, ale nic nie działało jeszcze na fizycznym ESP32. Głośnik,
-  mikrofon, pianino MIDI i panel na fizycznym telefonie też nie były sprawdzone; panel był
-  testowany w przeglądarce na symulatorze.
+  mikrofon, pianino MIDI i panel na fizycznym telefonie też nie były sprawdzone; panel i okno
+  aplikacji były sprawdzane na symulatorze.
 - Czy grzybnia w ogóle odpowie na ±0,5 V. Dlatego symulator ma przełącznik
   `--response-strength 0`: scenariusz „etap 4 się nie udał" musi przechodzić
   przez cały program tak samo, bez wywrotki.
@@ -564,6 +587,7 @@ src/mycelial_orchestra/
     instruments.py            mikrofon, pianino MIDI, repertuar
     live.py                   granie na żywo: pytanie w terminalu, głośnik, MIDI
     panel.py, web/            panel na żywo: serwer i strona
+    app.py                    panel we własnym oknie, skrót na pulpicie
     guard.py                  wykrywanie awarii w trakcie zapisu
     notify.py                 powiadomienia na telefon (ntfy)
     ear.py                    zgadywanie rytmu z odpowiedzi

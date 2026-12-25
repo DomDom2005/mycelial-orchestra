@@ -55,6 +55,7 @@ The program's messages, the reports and the files in `docs/` are in Polish.
 | Instruments | `instruments.py`, `transcribe.py`, `phrase.py` | guitar from a microphone, piano over MIDI, notes → pulses, key and tempo |
 | Live playing | `live.py` | the answer during turns: speaker, MIDI and recording |
 | Live panel | `panel.py`, `web/` | charts, glowing mycelium and playing in the browser, also on a phone |
+| App | `app.py` | the same panel in its own window, without a browser or a terminal |
 | Guard | `guard.py`, `notify.py` | detects faults during a recording and notifies your phone |
 | Fungal ear | `ear.py` | guesses the rhythm from the response alone, living mycelium against controls |
 | Sonification | `sonify.py` | signal → MIDI and WAV, no external synthesizer |
@@ -102,6 +103,7 @@ use `--host 192.168.1.42` instead of `--port`.
 | `myco demo` | the whole experiment on the simulator: data, report, MIDI, WAV |
 | `myco doctor` | whether the board responds, its noise and resolution |
 | `myco listen` | stage 2: recording without stimuli for a given number of hours |
+| `myco app` | jam session in its own window: piano, guitar or a recording |
 | `myco panel` | jam session in the browser: piano, guitar or a recording |
 | `myco play` | jam session in the terminal, with a microphone, a MIDI piano or a key |
 | `myco phrase` | what the program hears in a recording; saves phrases for the AI |
@@ -153,10 +155,31 @@ computer only.
 
 <img src="docs/images/panel-phone.jpg" alt="The panel on a phone" width="300">
 
+### As an app
+
+```bash
+pip install -e ".[app]"          # once
+myco app --simulate              # opens its own window instead of a browser tab
+myco app --simulate --shortcut   # Windows: puts a shortcut on the desktop
+```
+
+The window shows the same panel and takes the same options as `myco panel`. The
+piano and the microphone work without asking for permission, because the window
+shows only the program's own page. Closing the window ends the session and the
+program; an unfinished turn is lost, everything recorded so far is saved. With
+real mycelium the window asks before it closes. The phone view works the same.
+
+The shortcut starts the app without a terminal and remembers the other options,
+for example `myco app --host 192.168.1.42 --shortcut`. When something goes wrong,
+a message shows the reason; the details are in `.mycelial-orchestra/app.log` in
+your home folder. On Windows the window uses WebView2, which is part of Windows 11.
+On Linux and macOS `pywebview` may need [extra
+packages](https://pywebview.flowrl.com/guide/installation.html).
+
 ## Playing an instrument
 
 ```bash
-myco panel --simulate            # everything below works in the browser
+myco panel --simulate            # or: myco app --simulate
 ```
 
 | Instrument | How to connect it |
@@ -532,7 +555,7 @@ be different, you correct one file and the tests show what stopped working.
 - How the real board will behave. The firmware compiles and the protocol is
   tested against a fake board, but nothing has run on a physical ESP32 yet. The
   speaker, the microphone, a MIDI piano and the panel on a physical phone have not been checked
-  either; the panel was tested in a browser on the simulator.
+  either; the panel and the app window were tested on the simulator.
 - Whether the mycelium will respond to ±0.5 V at all. That is why the simulator
   has `--response-strength 0`: the "stage 4 failed" scenario has to pass through
   the whole program just as smoothly.
@@ -574,6 +597,7 @@ src/mycelial_orchestra/
     instruments.py            microphone, MIDI piano, repertoire
     live.py                   live playing: input in the terminal, speaker, MIDI
     panel.py, web/            live panel: server and page
+    app.py                    the panel in its own window, desktop shortcut
     guard.py                  detecting faults during a recording
     notify.py                 notifications on a phone (ntfy)
     ear.py                    guessing the rhythm from the response

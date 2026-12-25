@@ -592,6 +592,19 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
             self._json(HTTPStatus.FORBIDDEN, {"error": "zly klucz: otworz adres z terminala"})
             return False
 
+        def _discard(self, length: int) -> None:
+            """Wyrzuc tresc odrzuconego zadania i zamknij polaczenie.
+
+            Bez tego system zrywa polaczenie w trakcie wysylania i przegladarka
+            zamiast wyjasnienia widzi tylko blad sieci.
+            """
+            self.close_connection = True
+            left = min(max(length, 0), 4 * MAX_AUDIO_BYTES)
+            self.connection.settimeout(5.0)
+            with contextlib.suppress(OSError):
+                while left > 0 and (chunk := self.rfile.read(min(left, 65_536))):
+                    left -= len(chunk)
+
         def do_GET(self) -> None:  # noqa: N802
             url = urlsplit(self.path)
             key = parse_qs(url.query).get("k", [""])[0]
@@ -617,11 +630,11 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
             length = int(self.headers.get("Content-Length") or 0)
             limit = {"/api/audio": MAX_AUDIO_BYTES, "/api/notes": MAX_NOTES_BYTES}.get(path, 1000)
             if not 0 <= length <= limit:
-                self.close_connection = True
                 self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "za duzo danych"})
+                self._discard(length)
                 return
             if length > 1000 and not self._allowed(self.headers.get("X-Myco-Key", "")):
-                self.close_connection = True  # duzego nagrania bez klucza nawet nie czytamy
+                self._discard(length)
                 return
             raw = self.rfile.read(length)
             if not self._allowed(self.headers.get("X-Myco-Key", "")):

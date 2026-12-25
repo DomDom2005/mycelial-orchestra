@@ -190,6 +190,9 @@ def test_fraza_z_pianina_czeka_na_zgode(jam: PanelServer, tmp_path: Path) -> Non
     phrase = data["phrase"]
     assert status == 200
     assert (phrase["name"], phrase["key"], phrase["strokes"]) == ("fraza-01", "a-moll", 3)
+    # podglad rysuje impuls numer i w chwili i * step, czyli pod jego nuta
+    hits = [i * phrase["step"] for i, c in enumerate(phrase["pattern"]) if c == "x"]
+    assert hits == pytest.approx(sorted({n[0] for n in phrase["notes"]}), abs=phrase["step"] / 2)
     assert jam.hub.next_request() is None  # samo zagranie jeszcze nic nie wysyla
     assert not (tmp_path / "frazy").exists()
 

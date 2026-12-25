@@ -13,6 +13,7 @@ const fmt = (value, digits = 1) =>
   round(value, digits).toFixed(digits).replace(".", ",").replace("-", "−");
 const signed = (value, digits = 1) => (round(value, digits) > 0 ? "+" : "") + fmt(value, digits);
 const still = matchMedia("(prefers-reduced-motion: reduce)");
+const narrow = matchMedia("(max-width: 1000px)"); // ta sama granica co w panel.css
 
 const PHASES = ["baseline", "stimulus", "listen", "rest"];
 const PHASE_TEXT = {
@@ -504,7 +505,7 @@ $("mic").onclick = async () => {
       audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
     });
   } catch {
-    tell("Przeglądarka nie dała dostępu do mikrofonu. Zezwól na niego przy pasku adresu.");
+    tell("Przeglądarka blokuje mikrofon. Kliknij ikonę po lewej stronie adresu, zezwól na mikrofon i spróbuj jeszcze raz.");
     return;
   }
   const chunks = [];
@@ -568,7 +569,9 @@ $("midi").onclick = async () => {
   try {
     access = await navigator.requestMIDIAccess();
   } catch {
-    tell("Przeglądarka nie dała dostępu do MIDI. Zezwól na nie przy pasku adresu.");
+    $("midi").replaceChildren(el("b", {}, "Pianino zablokowane"), el("span", {}, "przeglądarka nie dała dostępu"));
+    tell("Przeglądarka blokuje MIDI. Kliknij ikonę klawiszy po prawej stronie paska adresu albo ikonę " +
+      "po lewej stronie adresu i zezwól na MIDI. Potem kliknij ten przycisk jeszcze raz, a jeśli to nie pomoże, odśwież stronę.");
     return;
   }
   const connect = () => {
@@ -640,13 +643,15 @@ function drawRoll(canvas, phrase) {
   const low = Math.min(...pitches) - 1;
   const high = Math.max(...pitches) + 1;
   const row = Math.min(9, roll / (high - low + 1));
+  // Nuty i impulsy maja wspolna os czasu, wiec impuls lezy pod swoja nuta.
+  const span = Math.max(phrase.duration, (phrase.pattern.lastIndexOf("x") + 1) * phrase.step);
   for (const [t, duration, pitch, velocity] of phrase.notes) {
     g.fillStyle = `rgb(91 141 239 / ${0.35 + (0.65 * velocity) / 127})`;
-    g.fillRect((t / phrase.duration) * w, ((high - pitch) / (high - low + 1)) * roll,
-      Math.max(3, (duration / phrase.duration) * w - 1), row);
+    g.fillRect((t / span) * w, ((high - pitch) / (high - low + 1)) * roll,
+      Math.max(3, (duration / span) * w - 1), row);
   }
   // na dole impulsy dla grzybni: wysokosc to sila, szerokosc to dlugosc
-  const slot = w / phrase.pattern.length;
+  const slot = (phrase.step / span) * w;
   g.fillStyle = "#34313f";
   g.fillRect(0, h - 1, w, 1);
   g.fillStyle = "#d08a1c";
@@ -856,11 +861,13 @@ function drawStage(now) {
   const canvas = $("stage");
   const w = canvas.parentElement.clientWidth;
   const n = colonies.length;
-  const columns = w < 480 ? Math.min(2, n) : Math.min(4, n);
+  // W waskim oknie rysunek jest niski, zeby zmiescil sie nad przyciskami.
+  const compact = narrow.matches;
+  const columns = !compact ? Math.min(4, n) : w / n >= 84 ? n : Math.ceil(n / 2);
   const rows = Math.ceil(n / columns);
   const tile = w / columns;
-  const radius = Math.min(tile * 0.45, 190);
-  const height = 2 * radius + 58;
+  const radius = Math.min(tile * 0.45, compact ? 90 : 190);
+  const height = 2 * radius + (compact ? 50 : 58);
   const ratio = Math.min(2, devicePixelRatio || 1);
   if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(rows * height * ratio)) {
     canvas.width = Math.round(w * ratio);
@@ -873,16 +880,16 @@ function drawStage(now) {
   const broken = new Map(S.active.filter((a) => a.key.includes(":")).map((a) => [a.key.split(":")[1], a]));
   colonies.forEach((colony, i) => {
     const x = tile * ((i % columns) + 0.5);
-    const y = height * Math.floor(i / columns) + radius + 14;
+    const y = height * Math.floor(i / columns) + radius + (compact ? 8 : 14);
     colony.draw(g, x, y, radius, ratio, now, still.matches);
     g.textAlign = "center";
     g.fillStyle = "#ece8e1";
-    g.font = "600 14px system-ui, sans-serif";
+    g.font = `600 ${compact ? 13 : 14}px system-ui, sans-serif`;
     g.fillText(colony.name, x, y + radius + 16);
     const trouble = broken.get(colony.name);
     g.fillStyle = trouble ? "#eb6263" : "#a7a2b0";
-    g.font = "13px system-ui, sans-serif";
-    g.fillText(trouble ? "⚠ sprawdź pudełko" : subtitle(S.channels[i]), x, y + radius + 34);
+    g.font = `${compact ? 11 : 13}px system-ui, sans-serif`;
+    g.fillText(trouble ? "⚠ sprawdź pudełko" : subtitle(S.channels[i]), x, y + radius + (compact ? 31 : 34), tile - 4);
   });
 }
 

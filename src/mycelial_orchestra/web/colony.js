@@ -75,6 +75,9 @@ function fibres(rand) {
   return out;
 }
 
+// Od tylu miliwoltow skok swieci pelnym swiatlem.
+const FULL_PULSE_MV = 3;
+
 export class Colony {
   constructor(name, group, seed) {
     this.name = name;
@@ -91,8 +94,9 @@ export class Colony {
     this.sprite = null;
   }
 
+  // Jasnosc rosnie razem ze skokiem. Drobny skok w zabitej grzybni ledwo widac.
   pulse(mv) {
-    this.pulses.push({ at: performance.now(), power: Math.min(1, 0.35 + Math.abs(mv) / 4) });
+    this.pulses.push({ at: performance.now(), power: Math.min(1, Math.abs(mv) / FULL_PULSE_MV) });
     if (this.pulses.length > 4) this.pulses.shift();
   }
 

@@ -166,8 +166,9 @@ myco panel --simulate            # wszystko poniżej działa w przeglądarce
 Fraza trwa do 30 sekund i kończy się po dwóch sekundach ciszy, więc podczas
 grania nie trzeba dotykać komputera. Program pokazuje, co usłyszał: nuty,
 tonację i impulsy, które wyśle. „Posłuchaj" odtwarza to na próbę, a „Zagraj to
-grzybni" wysyła. MIDI w przeglądarce wymaga Chrome albo Edge. Mikrofon i MIDI
-działają tylko na komputerze, na którym chodzi program, bo przeglądarki nie dają
+grzybni" wysyła. MIDI działa w Chrome, Edge i innych przeglądarkach z
+rodziny Chromium. Gdy przeglądarka je zablokuje, zezwól na nie ikoną przy pasku
+adresu. Mikrofon i MIDI działają tylko na komputerze, na którym chodzi program, bo przeglądarki nie dają
 ich stronom otwartym po zwykłym HTTP. Na telefonie nagraj się dyktafonem i wgraj
 plik.
 
@@ -203,9 +204,9 @@ myco run --port COM3 --phrases frazy --turns 36 --days 3 --out data/moja-muzyka
 ```
 
 Na symulatorze, przy dziesięciu wymyślonych frazach i 150 turach, wybory AI były
-w drugiej połowie lepsze od losowych o 0,45 odchylenia standardowego (40
-przebiegów, błąd standardowy 0,10; co piąty przebieg wyszedł ujemny). To mniej
-niż przy gotowych rytmach. Im bardziej różne frazy, tym większy wybór ma AI.
+w drugiej połowie lepsze od losowych o 0,41 odchylenia standardowego (60
+przebiegów, błąd standardowy 0,04; co dwudziesty przebieg wyszedł ujemny). To
+mniej niż przy gotowych rytmach. Im bardziej różne frazy, tym większy wybór ma AI.
 
 **W terminalu:**
 
@@ -348,7 +349,9 @@ instrumentu ma 32 pola po 3,75 sekundy, grane raz, czyli też 120 sekund.
    `spike_rate`, `spike_amplitude` i `range`.
 4. Odpowiedź tury = (po) − (przed), wyrażona w odchyleniach standardowych z tur
    **z ciszą** dla tego samego kanału. Tury z ciszą są wplatane co piątą turę
-   właśnie po to, żeby mieć to odniesienie.
+   właśnie po to, żeby mieć to odniesienie. Kilka pierwszych cisz może przypadkiem
+   wypaść prawie tak samo i wtedy zwykła odpowiedź wyglądałaby na ogromną, więc na
+   początku liczy się też rozrzut wszystkich tur. Jego waga maleje z każdą ciszą.
 5. Grupy porównujemy testem permutacyjnym z poprawką Benjaminiego-Hochberga,
    podając deltę Cliffa i przedział ufności bootstrap.
 
@@ -372,22 +375,22 @@ kontekstowe:
 
 Bez tych dwóch cech agent gra najlepszy rytm w kółko, a grzybnia się
 przyzwyczaja. Na symulatorze (60 przebiegów po 150 tur) przewaga nad losowaniem
-spada wtedy z +0,99 do +0,21 odchylenia.
+spada wtedy z +0,52 do zera.
 
 Nagrody skalujemy medianą i MAD, a potem przycinamy do ±4. Rozkład odpowiedzi
-ma ciężki ogon (pojedyncza tura potrafi dać z-score kilkudziesięciu), więc bez
-tego kroku model uczyłby się głównie na wartościach odstających.
+ma ciężki ogon, więc bez tego kroku model uczyłby się głównie na wartościach
+odstających.
 
 **Ile to daje.** W drugiej połowie sesji rytmy AI wywołują na symulatorze
-odpowiedź silniejszą od losowych średnio o 0,99 odchylenia (błąd standardowy
-0,13). Pojedynczy przebieg wychodzi na minus mniej więcej raz na siedem, więc
-jedna sesja niczego nie przesądza. To wynik symulatora, nie grzybni.
+odpowiedź silniejszą od losowych średnio o 0,52 odchylenia (60 przebiegów, błąd
+standardowy 0,04). Pojedynczy przebieg wychodzi na minus mniej więcej raz na
+dwadzieścia, więc jedna sesja niczego nie przesądza. To wynik symulatora, nie grzybni.
 
 Agent domyślnie maksymalizuje średnią po pudełkach z żywą grzybnią. Możesz go
 uczyć na jednym pudełku: `reward_channel = "live1"` w sekcji `[ai]` albo
 `myco run --reward-channel live1`. Raport oceni wtedy kryterium 3 na tym samym
-pudełku. Przewaga jest podobna (+1,03, błąd standardowy 0,19), a wyniki mocniej
-skaczą.
+pudełku. Przewaga jest podobna (+0,65, błąd standardowy 0,08), ale wyniki mocniej
+skaczą: co piąty przebieg wychodzi na minus.
 
 Porównanie z losowaniem jest przeplatane co drugą turę, a nie rozdzielone na
 osobne dni — inaczej różnicę tłumaczyłaby pora dnia albo wiek próbki. Agent

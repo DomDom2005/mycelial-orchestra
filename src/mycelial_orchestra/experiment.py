@@ -55,11 +55,10 @@ class TurnSource(Protocol):
 class OnlineStandardizer:
     """Standaryzacja odpowiedzi w locie, zanim zbierzemy cala sesje.
 
-    Odniesieniem sa tury z cisza. Zanim bedzie ich dosc, uzywamy wszystkich
-    dotad zmierzonych odpowiedzi tego kanalu.
+    Odniesieniem sa tury z cisza, a na poczatku takze wszystkie dotad zmierzone
+    odpowiedzi tego kanalu (patrz `analysis.silence_reference`).
     """
 
-    min_reference: int = 3
     silence: dict[str, list[float]] = field(default_factory=dict)
     all_values: dict[str, list[float]] = field(default_factory=dict)
 
@@ -73,19 +72,12 @@ class OnlineStandardizer:
     def z(self, channel: str, value: float) -> float:
         if not np.isfinite(value):
             return float("nan")
-        ref = self.silence.get(channel, [])
-        if len(ref) < self.min_reference:
-            ref = self.all_values.get(channel, [])
-        arr = np.asarray(ref, dtype=float)
-        if arr.size < 2:
+        middle, spread = analysis.silence_reference(
+            self.silence.get(channel, []), self.all_values.get(channel, [])
+        )
+        if not np.isfinite(middle):
             return float("nan")
-        mu = float(np.median(arr))
-        sd = float(1.4826 * np.median(np.abs(arr - mu)))
-        if sd <= 0:
-            sd = float(np.std(arr))
-        if sd <= 0:
-            return 0.0
-        return float((value - mu) / sd)
+        return float((value - middle) / spread) if spread > 0 else 0.0
 
 
 @dataclass(slots=True)

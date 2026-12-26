@@ -176,6 +176,33 @@ your home folder. On Windows the window uses WebView2, which is part of Windows 
 On Linux and macOS `pywebview` may need [extra
 packages](https://pywebview.flowrl.com/guide/installation.html).
 
+### Connecting the real board
+
+In `myco panel` and `myco app`, the button "Podłącz grzybnię" opens a wizard that
+takes you from the simulation to living mycelium, without a terminal:
+
+1. **Board.** It finds the ESP32 on USB by itself, or in the home Wi-Fi network, and
+   checks that the right firmware is inside. If not, it shows the exact commands.
+2. **Connections.** For about 20 seconds it listens to every input and says what is
+   wrong and which wires to check: a wrong ADDR switch, a silent module, a loose
+   wire, a needle without contact. First with resistors, then with needles.
+3. **Mycelium.** It ends the simulation, saves it and starts a new session in the
+   same window. "Słuchaj grzybni" records without any stimulus and is the right
+   choice for the first setup. Playing needs the stimulus hardware and a separate
+   confirmation.
+
+The wizard uses `configs/koszyk1.toml`; `--config` changes that. It never sends a
+pulse while checking and does not change any safety limit. With needles on a USB
+cable it refuses to start while the laptop is charging. If the board disappears
+during the switch, the program goes back to the simulation.
+
+**What it cannot see.** The board measures voltage, not contact. A resistor that
+fell out can look the same as one that is in place, and a disconnected needle can
+look like a resistor, so the wizard asks you to look at those wires yourself. The
+thresholds are estimates. The wizard has been tested with the real firmware running
+on an emulated board (`tests/board`), but never with a physical ESP32.
+To try it without a board on Linux: `python tests/try_wizard.py`.
+
 ## Playing an instrument
 
 ```bash
@@ -597,6 +624,7 @@ src/mycelial_orchestra/
     instruments.py            microphone, MIDI piano, repertoire
     live.py                   live playing: input in the terminal, speaker, MIDI
     panel.py, web/            live panel: server and page
+    wizard.py                 wizard: find the board, check electrodes, go live
     app.py                    the panel in its own window, desktop shortcut
     guard.py                  detecting faults during a recording
     notify.py                 notifications on a phone (ntfy)
@@ -612,7 +640,7 @@ tests/                        tests, all without hardware
 ## Development
 
 ```bash
-pytest -q                     # all tests (about a minute and a half)
+pytest -q                     # all tests (about four minutes)
 pytest -q -m "not slow"       # without the tests that simulate hundreds of turns
 ruff check src tests && ruff format --check src tests
 ```

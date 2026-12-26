@@ -174,6 +174,31 @@ domowym. W Windows okno korzysta z WebView2, które jest częścią Windows 11. 
 Linuksie i macOS `pywebview` może wymagać [dodatkowych
 pakietów](https://pywebview.flowrl.com/guide/installation.html).
 
+### Podłączanie prawdziwej płytki
+
+W `myco panel` i `myco app` przycisk „Podłącz grzybnię" otwiera kreator, który
+przeprowadza z symulacji na żywą grzybnię, bez terminala:
+
+1. **Płytka.** Sam znajduje ESP32 na USB albo w domowej sieci Wi-Fi i sprawdza, czy
+   ma w sobie właściwy program. Jeśli nie, pokazuje gotowe polecenia.
+2. **Połączenia.** Przez około 20 sekund słucha każdego wejścia i mówi, co jest nie
+   tak i które przewody sprawdzić: źle ustawiony przełącznik ADDR, milczący moduł,
+   luźny przewód, igła bez kontaktu. Najpierw na opornikach, potem na igłach.
+3. **Grzybnia.** Kończy i zapisuje symulację, a potem w tym samym oknie zaczyna nową
+   sesję. „Słuchaj grzybni" zapisuje bez żadnych bodźców i jest właściwym wyborem
+   dla pierwszego układu. Granie wymaga toru impulsów i osobnego potwierdzenia.
+
+Kreator używa `configs/koszyk1.toml`; zmienia to `--config`. W czasie sprawdzania
+nigdy nie wysyła impulsu i nie zmienia żadnego limitu bezpieczeństwa. Gdy igły są na
+kablu USB, nie ruszy, dopóki laptop się ładuje. Jeśli płytka zniknie w chwili
+przełączania, program wraca do symulacji.
+
+**Czego nie widzi.** Płytka mierzy napięcie, a nie styk. Opornik, który wypadł, może
+wyglądać tak samo jak wpięty, a odłączona igła może wyglądać jak opornik, więc
+kreator prosi, żeby te przewody obejrzeć samemu. Progi są szacunkiem. Kreator
+sprawdzono z prawdziwym firmware na udawanej płytce (`tests/board`), ale nigdy z
+fizycznym ESP32. Próba bez płytki, w Linuksie: `python tests/try_wizard.py`.
+
 ## Granie na instrumencie
 
 ```bash
@@ -587,6 +612,7 @@ src/mycelial_orchestra/
     instruments.py            mikrofon, pianino MIDI, repertuar
     live.py                   granie na żywo: pytanie w terminalu, głośnik, MIDI
     panel.py, web/            panel na żywo: serwer i strona
+    wizard.py                 kreator: znajdź płytkę, sprawdź elektrody, przejdź na żywo
     app.py                    panel we własnym oknie, skrót na pulpicie
     guard.py                  wykrywanie awarii w trakcie zapisu
     notify.py                 powiadomienia na telefon (ntfy)
@@ -602,7 +628,7 @@ tests/                        testy, wszystkie bez sprzętu
 ## Rozwój
 
 ```bash
-pytest -q                     # wszystkie testy (ok. półtorej minuty)
+pytest -q                     # wszystkie testy (ok. czterech minut)
 pytest -q -m "not slow"       # bez testów symulujących setki tur
 ruff check src tests && ruff format --check src tests
 ```

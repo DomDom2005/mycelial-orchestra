@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
 import json
 import sys
 import time
@@ -62,6 +63,7 @@ from .live import (
     KeyboardInput,
     LivePlayer,
     MidiOutput,
+    PlayFinished,
     ScriptedInput,
     SoundOutput,
     SpeakerOutput,
@@ -87,6 +89,10 @@ from .phrase import load_phrase, load_repertoire, repertoire_rhythms
 from .recording import SessionWriter, list_sessions, load_session
 from .rhythms import library
 from .stats import required_turns
+from .wizard import FIRST_SETUP, Connection, Wizard
+
+#: Nasluch z kreatora trwa, az ktos go zakonczy.
+LISTEN_FOREVER_S = 10 * 365 * 86_400.0
 
 
 # ----------------------------------------------------------- pomocnicze ---
@@ -200,7 +206,7 @@ def _measurement(
     *,
     mode: Mode,
     ear: LiveEar | None = None,
-    on_panel: Callable[[PanelServer], None] | None = None,
+    show: Callable[[PanelHub], None] | None = None,
 ) -> Iterator[_Measurement]:
     """Otworz uklad, zapis, straznika i to, o co poproszono w opcjach."""
     out = Path(args.out or f"data/{args.command}-{time.strftime('%Y%m%d-%H%M%S')}")
@@ -231,10 +237,12 @@ def _measurement(
             guard.handlers.append(hub.on_alert)
             listeners.append(hub)
             outputs.append(PanelSound(hub))
-            server = stack.enter_context(PanelServer(hub, port=args.panel_port, lan=not args.local))
-            _announce_panel(server, open_browser=not args.no_browser)
-            if on_panel is not None:
-                on_panel(server)
+            if show is not None:
+                show(hub)
+            else:
+                _announce_panel(
+                    stack.enter_context(_panel_server(args, hub)), open_browser=not args.no_browser
+                )
         if outputs:
             listeners.append(stack.enter_context(LivePlayer(cfg, outputs, speed=_speed(args))))
 
@@ -251,6 +259,10 @@ def _measurement(
             raise
         guard.say("info", "Pomiar zakończony", guard.progress_text())
     print(f"Sesja zapisana w {out}")
+
+
+def _panel_server(args: argparse.Namespace, hub: PanelHub) -> PanelServer:
+    return PanelServer(hub, port=args.panel_port, lan=not args.local)
 
 
 def _announce_panel(server: PanelServer, *, open_browser: bool) -> None:
@@ -529,9 +541,87 @@ def cmd_app(args: argparse.Namespace) -> int:
 def _play_panel(
     args: argparse.Namespace, on_panel: Callable[[PanelServer], None] | None = None
 ) -> int:
-    cfg = _for_music(_config(args))
+    """Sesje jedna po drugiej w tym samym panelu; o nastepnej decyduje kreator podlaczenia."""
+    wizard = Wizard(_config(_session_args(args, Connection())), _connection(args))
+    server: PanelServer | None = None
+    with contextlib.ExitStack() as stack:
+
+        def show(hub: PanelHub) -> None:
+            nonlocal server
+            if server is None:
+                server = _panel_server(args, hub)
+                server.wizard = wizard
+                stack.enter_context(server)
+                _announce_panel(server, open_browser=not args.no_browser)
+            else:
+                server.show(hub)
+            wizard.on_switch = hub.leave
+            wizard.arrived(connection)
+            if on_panel is not None:
+                on_panel(server)
+
+        connection = wizard.connection
+        session = args
+        while True:
+            earlier = server.hub if server is not None else None
+            try:
+                _play_session(session, connection, show)
+            except (OSError, RuntimeError, ValueError) as exc:
+                # przelaczenie sie nie udalo, zanim nowa sesja zdazyla ruszyc
+                if connection is None or server is None or server.hub is not earlier:
+                    raise
+                print(f"Plytka nie odpowiada: {exc}", file=sys.stderr)
+                wizard.failed(exc)
+                following: list[Connection | None] = [None]
+            else:
+                following = wizard.take_switch()
+            if not following:
+                return 0
+            connection = following[0]
+            session = _session_args(args, connection)
+
+
+def _connection(args: argparse.Namespace) -> Connection | None:
+    """Z czym program startuje, tak jak widzi to kreator; None = symulacja."""
+    if _is_simulated(args):
+        return None
+    return Connection(port=args.port, host=args.host, tcp_port=args.tcp_port, mode="play")
+
+
+def _session_args(args: argparse.Namespace, connection: Connection | None) -> argparse.Namespace:
+    """Opcje nastepnej sesji: zawsze nowy katalog, a uklad wedlug kreatora."""
+    out = copy.copy(args)
+    out.out, out.resume = None, False
+    out.simulate = connection is None
+    out.port = connection.port if connection else None
+    out.host = connection.host if connection else None
+    if connection is not None:
+        out.tcp_port = connection.tcp_port
+        if args.config is None and FIRST_SETUP.exists():
+            # pierwszy uklad z listy zakupow ma jedno pudelko, a nie osiem z symulacji
+            out.config, out.reward_channel = str(FIRST_SETUP), None
+    return out
+
+
+def _play_session(
+    args: argparse.Namespace, connection: Connection | None, show: Callable[[PanelHub], None]
+) -> None:
+    """Jedna sesja panelu: granie albo, po wyborze w kreatorze, sam nasluch."""
+    cfg = _config(args)
+    if connection is not None:
+        cfg = connection.configure(cfg)
+    if connection is not None and connection.mode == "listen":
+        with _measurement(args, cfg, mode="listen", show=show) as m:
+            assert m.hub is not None
+            runner = m.runner()
+            m.hub.on_leave = runner.request_stop
+            with contextlib.suppress(PlayFinished):  # przelaczenie albo zamkniete okno
+                runner.listen_only(LISTEN_FOREVER_S, chunk_s=1.0)
+            m.writer.note("nasluch bez bodzcow, uruchomiony w kreatorze")
+        return
+    cfg = _for_music(cfg)
     selector = _play_selector(args, cfg)
-    with _measurement(args, cfg, mode="play", on_panel=on_panel) as m:
+    with _measurement(args, cfg, mode="play", show=show) as m:
         assert m.hub is not None
         m.hub.use_book(_phrase_book(args, cfg, selector, m.writer.path))
         runner = m.runner(selector)
@@ -540,7 +630,6 @@ def _play_panel(
         runner.play(PanelInput(m.hub, selector), max_turns=args.turns)
         summary = m.writer.meta["runner_summary"] = runner.summary()
     _print(summary, args.json)
-    return 0
 
 
 def cmd_phrase(args: argparse.Namespace) -> int:

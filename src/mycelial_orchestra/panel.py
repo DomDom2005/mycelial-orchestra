@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
@@ -46,6 +46,9 @@ from .rhythms import Rhythm
 from .sonify import Note
 from .transcribe import ANALYSIS_RATE_HZ, transcribe
 
+if TYPE_CHECKING:
+    from .wizard import Wizard
+
 Mode = Literal["play", "run", "listen", "ear"]
 
 DEFAULT_PORT = 8765
@@ -61,6 +64,8 @@ _ASSETS = {
     "/panel.css": ("panel.css", "text/css; charset=utf-8"),
     "/panel.js": ("panel.js", "text/javascript; charset=utf-8"),
     "/colony.js": ("colony.js", "text/javascript; charset=utf-8"),
+    "/wizard.js": ("wizard.js", "text/javascript; charset=utf-8"),
+    "/wizard.css": ("wizard.css", "text/css; charset=utf-8"),
 }
 
 
@@ -528,6 +533,8 @@ class PanelServer:
         self, hub: PanelHub, *, port: int = DEFAULT_PORT, lan: bool = False, key: str | None = None
     ) -> None:
         self.hub = hub
+        #: kreator podlaczenia plytki; tylko w `myco panel` i `myco app`
+        self.wizard: Wizard | None = None
         self.lan = lan
         self.key = key or secrets.token_urlsafe(9)
         self._httpd = self._bind(port)
@@ -557,6 +564,11 @@ class PanelServer:
         address = _lan_address()
         return f"http://{address}:{self.port}/?k={self.key}" if address else None
 
+    def show(self, hub: PanelHub) -> None:
+        """Pokaz nastepna sesje pod tym samym adresem; otwarte strony wczytaja sie od nowa."""
+        old, self.hub = self.hub, hub
+        old._send("reload")
+
     def __enter__(self) -> PanelServer:
         self._thread.start()
         return self
@@ -580,8 +592,6 @@ class _Server(ThreadingHTTPServer):
 
 
 def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
-    hub = server.hub
-
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -645,6 +655,7 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "nie ma takiej strony"})
 
         def do_POST(self) -> None:  # noqa: N802
+            hub = server.hub  # po przelaczeniu sesji jest inny
             path = urlsplit(self.path).path
             length = int(self.headers.get("Content-Length") or 0)
             limit = {"/api/audio": MAX_AUDIO_BYTES, "/api/notes": MAX_NOTES_BYTES}.get(path, 1000)
@@ -666,7 +677,11 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
                 data = json.loads(raw or b"{}")
                 if not isinstance(data, dict):
                     raise ValueError("oczekiwano obiektu JSON")
-                if path == "/api/notes":
+                if path.startswith("/api/wizard/"):
+                    if server.wizard is None:
+                        raise ValueError("w tym trybie nie ma kreatora")
+                    reply["wizard"] = server.wizard.handle(path, data)
+                elif path == "/api/notes":
                     reply["phrase"] = hub.hear_notes(data.get("notes"))
                 else:
                     hub.command(path, data)
@@ -682,6 +697,7 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
+            hub = server.hub
             client = hub.connect()
             try:
                 while not client.lost:

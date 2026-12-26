@@ -124,6 +124,7 @@ const HANDLERS = {
     showLog();
   },
   notes(m) { playNotes(m.notes); },
+  reload() { events.close(); location.reload(); }, // program przeszedl do nowej sesji
   finished() {
     S.finished = true;
     events.close();

@@ -11,7 +11,8 @@ Zasada mapowania jest jedna i ta sama w obu przypadkach:
 
 * powolny poziom sygnalu wyznacza wysokosc dzwieku (stopien skali),
 * skok napiecia zaczyna nute, a jego amplituda ustala glosnosc,
-* czas jest przyspieszony `speedup` razy, bo grzybnia gra bardzo wolno.
+* czas jest przyspieszony `speedup` razy, bo grzybnia gra bardzo wolno,
+* kazde pudelko gra na swoim instrumencie i w jego rejestrze (`orchestra.py`).
 
 Kontrole (zabita grzybnia, samo podloze) tez da sie zagrac. Sluzy to do
 slepego testu: sluchacz ma zgadnac, ktore nagranie jest od zywej grzybni.
@@ -31,6 +32,7 @@ import numpy as np
 
 from .analysis import find_spikes, lowpass, sequence_for_sonification
 from .config import SonifyConfig
+from .orchestra import DEFAULT_VOLUME, INSTRUMENTS, OCTAVES, Orchestra, Seat, tone
 from .recording import Session
 from .rhythms import Rhythm
 
@@ -60,6 +62,15 @@ class Note:
     velocity: int
     channel: int
     source: str
+    #: nazwa z `INSTRUMENTS`; pusta = proste brzmienie bez instrumentu
+    instrument: str = ""
+    #: glosnosc pudelka z orkiestry (0-1); osobno od sily samej nuty
+    gain: float = 1.0
+
+    @property
+    def loudness(self) -> int:
+        """Sila nuty dla MIDI, razem z glosnoscia pudelka; 0 = nie graj."""
+        return max(1, round(self.velocity * self.gain)) if self.gain > 0 else 0
 
     @property
     def frequency_hz(self) -> float:
@@ -77,6 +88,19 @@ def scale_notes(scale: str, root_midi: int, octaves: int = 3) -> list[int]:
     return [n for n in out if 0 <= n <= 127]
 
 
+def _pool(cfg: SonifyConfig, seat: Seat | None) -> list[int]:
+    """Nuty do wyboru: trzy oktawy skali albo rejestr instrumentu."""
+    if seat is None:
+        return scale_notes(cfg.scale, cfg.root_midi)
+    return scale_notes(cfg.scale, seat.sound.tuned(cfg).root_midi, OCTAVES)
+
+
+def voice_channel(position: int, cfg: SonifyConfig) -> int:
+    """Kanal MIDI pudelka; 9 pomijamy, bo to perkusja, a 15 nalezy do muzyka."""
+    channel = position % min(cfg.channel_voices, PLAYER_CHANNEL - 1)
+    return channel if channel < 9 else channel + 1
+
+
 def signal_to_notes(
     x: np.ndarray,
     sample_rate_hz: float,
@@ -85,17 +109,21 @@ def signal_to_notes(
     channel: int = 0,
     source: str = "ch",
     min_notes_from_level: bool = True,
+    seat: Seat | None = None,
 ) -> list[Note]:
     """Zamien jeden kanal na liste nut.
 
     Skoki napiecia daja nuty akcentowane. Jesli skokow nie ma (np. samo
     podloze), to przy `min_notes_from_level=True` sygnal i tak gra, tyle ze
     cicho i rowno - dzieki temu slepy test ma sens.
+
+    `seat` to miejsce w orkiestrze: nuty dostaja jego instrument, rejestr i glosnosc.
     """
     cfg = cfg or SonifyConfig()
     if x.size == 0:
         return []
-    notes_pool = scale_notes(cfg.scale, cfg.root_midi)
+    notes_pool = _pool(cfg, seat)
+    sound = {} if seat is None else {"instrument": seat.instrument, "gain": seat.gain}
     level = lowpass(x, sample_rate_hz, cutoff_hz=min(0.01, sample_rate_hz / 4))
     finite = level[np.isfinite(level)]
     if finite.size:
@@ -123,6 +151,7 @@ def signal_to_notes(
                 velocity=vel,
                 channel=channel,
                 source=source,
+                **sound,
             )
         )
 
@@ -143,6 +172,7 @@ def signal_to_notes(
                     velocity=38,
                     channel=channel,
                     source=source,
+                    **sound,
                 )
             )
     out.sort(key=lambda n: n.t_s)
@@ -155,26 +185,45 @@ def session_to_notes(
     channels: Sequence[str] | None = None,
     cfg: SonifyConfig | None = None,
     only_live: bool = False,
+    orchestra: Orchestra | None = None,
 ) -> list[Note]:
-    """Zamien cala sesje na nuty; kazdy kanal pomiarowy to osobny glos."""
+    """Zamien cala sesje na nuty; kazde pudelko gra na swoim instrumencie.
+
+    Bez `orchestra` sklad pochodzi z sesji (`Orchestra.of_session`). Pudelko
+    wymienione w `channels` slychac zawsze, nawet jesli w panelu bylo wyciszone.
+    """
     cfg = cfg or session.config.sonify
+    orchestra = orchestra or Orchestra.of_session(session)
     names = list(channels) if channels else list(session.channel_names)
     if only_live:
         names = [n for n in names if session.group_of(n) == "live"]
     notes: list[Note] = []
-    for i, name in enumerate(names):
+    for name in names:
         prepared = sequence_for_sonification(session, name)
+        seat = orchestra.seat(name)
+        if channels and seat.volume == 0:
+            seat = replace(seat, volume=DEFAULT_VOLUME)
         notes.extend(
             signal_to_notes(
                 prepared,
                 session.sample_rate_hz,
                 cfg=cfg,
-                channel=i % cfg.channel_voices,
+                channel=voice_channel(session.channel_names.index(name), cfg),
                 source=name,
+                seat=seat,
             )
         )
     notes.sort(key=lambda n: n.t_s)
     return notes
+
+
+def concert_notes(session: Session, *, cfg: SonifyConfig | None = None) -> list[Note]:
+    """Sesja tak, jak brzmiala w panelu: do albumu i filmu.
+
+    Gra zapisany sklad, razem z kontrolami, jesli ktos je wlaczyl. Starsza sesja
+    skladu nie ma, wiec gra sama zywa grzybnia, bo tylko ja bylo wtedy slychac.
+    """
+    return session_to_notes(session, cfg=cfg, orchestra=Orchestra.as_heard(session))
 
 
 def rhythm_to_notes(
@@ -221,6 +270,28 @@ def snap_to_beat(notes: Sequence[Note], step_s: float) -> list[Note]:
     return sorted(out.values(), key=lambda n: n.t_s)
 
 
+class Programs:
+    """Pilnuje, jakim brzmieniem MIDI gra kazdy kanal."""
+
+    def __init__(self, cfg: SonifyConfig) -> None:
+        self._default = cfg.program
+        self._current: dict[int, int] = {}
+
+    def change(self, note: Note) -> int | None:
+        """Numer brzmienia, na ktore trzeba przelaczyc kanal przed ta nuta, albo None."""
+        if note.channel == 9:  # perkusja nie ma brzmien do wyboru
+            return None
+        if note.instrument:
+            wanted = INSTRUMENTS[note.instrument].program
+        else:
+            # muzyka oddajemy brzmieniem pianina
+            wanted = 0 if note.channel == PLAYER_CHANNEL else self._default
+        if self._current.get(note.channel) == wanted:
+            return None
+        self._current[note.channel] = wanted
+        return wanted
+
+
 def to_midi(
     notes: Sequence[Note],
     path: str | Path,
@@ -240,24 +311,28 @@ def to_midi(
     tempo = mido.bpm2tempo(cfg.tempo_bpm)
     track.append(mido.MetaMessage("set_tempo", tempo=tempo, time=0))
     track.append(mido.MetaMessage("track_name", name="mycelial-orchestra", time=0))
-    for ch in sorted({n.channel for n in notes}):
-        if ch != 9:
-            track.append(mido.Message("program_change", program=cfg.program, channel=ch, time=0))
+    programs = Programs(cfg)
 
     def to_ticks(seconds: float) -> int:
         return int(round(mido.second2tick(max(0.0, seconds), ticks_per_beat, tempo)))
 
-    events: list[tuple[float, int, int, int, int]] = []  # (czas, typ, nuta, velocity, kanal)
+    events: list[tuple[float, int, Note]] = []  # (czas, typ, nuta)
     for n in notes:
-        events.append((n.t_s, 1, n.midi_note, n.velocity, n.channel))
-        events.append((n.t_s + n.duration_s, 0, n.midi_note, 0, n.channel))
+        if n.loudness:
+            events.append((n.t_s, 1, n))
+            events.append((n.t_s + n.duration_s, 0, n))
     events.sort(key=lambda e: (e[0], e[1]))
 
     last_tick = 0
-    for t_s, kind, note, vel, ch in events:
+    for t_s, kind, n in events:
+        note, vel, ch = n.midi_note, n.loudness if kind else 0, n.channel
         tick = to_ticks(t_s)
         delta = max(0, tick - last_tick)
         last_tick = tick
+        change = programs.change(n) if kind else None
+        if change is not None:
+            track.append(mido.Message("program_change", program=change, channel=ch, time=delta))
+            delta = 0
         msg = "note_on" if kind == 1 else "note_off"
         track.append(mido.Message(msg, note=note, velocity=vel, channel=ch, time=delta))
     mid.save(str(path))
@@ -273,6 +348,9 @@ def render_wav(
     """Zsyntezuj dzwiek (mono, float -1..1). Prosty syntezator addytywny."""
     cfg = cfg or SonifyConfig()
     sr = cfg.sample_rate_hz
+    notes = [n for n in notes if n.gain > 0]
+    #: rowne nuty powtarzaja sie tysiace razy, wiec kazda skladamy raz
+    tones: dict[tuple[str, int, int], np.ndarray] = {}
     if duration_s is None:
         duration_s = max((n.t_s + n.duration_s for n in notes), default=1.0) + 1.0
     total = int(max(1, round(duration_s * sr)))
@@ -280,6 +358,16 @@ def render_wav(
 
     for n in notes:
         start = int(round(n.t_s * sr))
+        amp = (n.velocity / 127.0) ** 1.4 * 0.25 * n.gain
+        if n.instrument:
+            same = (n.instrument, n.midi_note, int(round(n.duration_s * 1000)))
+            if same not in tones:
+                if len(tones) >= 200:  # najwyzej kilkaset MB przy dlugich nutach
+                    tones.clear()
+                tones[same] = tone(INSTRUMENTS[n.instrument], n.frequency_hz, n.duration_s, sr)
+            sound = tones[same][: max(0, total - start)]
+            buf[start : start + sound.size] += amp * sound
+            continue
         length = int(round(n.duration_s * sr))
         if length <= 0 or start >= total:
             continue
@@ -298,7 +386,6 @@ def render_wav(
         env = np.ones(length)
         env[:attack] = np.linspace(0.0, 1.0, attack)
         env[-release:] = np.linspace(1.0, 0.0, release) ** 1.5
-        amp = (n.velocity / 127.0) ** 1.4 * 0.25
         buf[start : start + length] += amp * wave_ * env
 
     peak = float(np.max(np.abs(buf))) if buf.size else 0.0
@@ -335,6 +422,7 @@ def live_frame(
     sample_rate_hz: float,
     *,
     cfg: SonifyConfig | None = None,
+    seat: Seat | None = None,
 ) -> dict[str, float]:
     """Parametry dzwieku dla grania na zywo z ostatnich sekund sygnalu.
 
@@ -345,7 +433,7 @@ def live_frame(
     if recent.size == 0 or not np.isfinite(recent).any():
         return {"midi_note": float(cfg.root_midi), "velocity": 0.0, "brightness": 0.0}
     y = recent[np.isfinite(recent)]
-    pool = scale_notes(cfg.scale, cfg.root_midi)
+    pool = _pool(cfg, seat)
     # Wychylenie liczymy wzgledem mediany i MAD, bo napiecie igiel ma staly
     # przesuw o wiele wiekszy niz sam sygnal grzybni.
     median = float(np.median(y))

@@ -75,6 +75,7 @@ from .notify import (
     load_settings,
     settings_path,
 )
+from .orchestra import Orchestra
 from .panel import (
     DEFAULT_PORT,
     Mode,
@@ -225,10 +226,18 @@ def _measurement(
         if ear is not None:
             listeners.append(ear)
 
+        orchestra = Orchestra.open(cfg.channels, out)
         outputs = _sound_outputs(args, cfg)
         hub = None
         if _wants_panel(args):
-            hub = PanelHub(cfg, mode=mode, speed=_speed(args), simulated=simulated, ear=ear)
+            hub = PanelHub(
+                cfg,
+                mode=mode,
+                speed=_speed(args),
+                simulated=simulated,
+                ear=ear,
+                orchestra=orchestra,
+            )
             hub.use_session(out)
             guard.handlers.append(hub.on_alert)
             listeners.append(hub)
@@ -238,7 +247,9 @@ def _measurement(
             if on_panel is not None:
                 on_panel(server)
         if outputs:
-            listeners.append(stack.enter_context(LivePlayer(cfg, outputs, speed=_speed(args))))
+            orchestra.save()
+            player = LivePlayer(cfg, outputs, speed=_speed(args), orchestra=orchestra)
+            listeners.append(stack.enter_context(player))
 
         phone = load_settings()
         if phone is not None and (not simulated or args.notify):
@@ -660,12 +671,13 @@ def cmd_sonify(args: argparse.Namespace) -> int:
         cfg = replace(cfg, scale=args.scale)
     channels = args.channels.split(",") if args.channels else None
     notes = sonify.session_to_notes(session, channels=channels, cfg=cfg, only_live=args.only_live)
+    mapping = sonify.describe_mapping(cfg) | {"orkiestra": Orchestra.of_session(session).to_list()}
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     midi = sonify.to_midi(notes, out / "grzyb.mid", cfg=cfg)
     wav = sonify.to_wav(notes, out / "grzyb.wav", cfg=cfg)
     (out / "mapowanie.json").write_text(
-        json.dumps(sonify.describe_mapping(cfg), indent=2, ensure_ascii=False),
+        json.dumps(mapping, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
     print(

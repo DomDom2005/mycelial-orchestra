@@ -30,7 +30,7 @@ from .devices.base import Block, Device, concat_blocks
 from .devices.resilient import RecordingInterrupted, ResilientDevice
 from .devices.simulator import SimulatedMycelium
 from .listeners import Listener, Listeners
-from .live import JamFinished
+from .live import PlayFinished
 from .recording import SessionWriter, TurnRecord
 from .rhythms import Rhythm, library
 
@@ -219,7 +219,7 @@ class ExperimentRunner:
         keep = baseline.n_samples
         while (plan := source()) is None:
             if self._stop_requested:
-                raise JamFinished
+                raise PlayFinished
             self.listeners.on_waiting()
             extra = self._read_and_write("baseline", self._chunk_samples())
             self._guard_environment(extra)
@@ -421,9 +421,9 @@ class ExperimentRunner:
         day: int = 1,
         max_turns: int | None = None,
     ) -> list[TurnOutcome]:
-        """Jam session: rytm kazdej tury podaje grajacy, az skonczy albo minie limit."""
+        """Granie na zywo: rytm kazdej tury podaje grajacy, az skonczy albo minie limit."""
         out: list[TurnOutcome] = []
-        with _graceful_stop(self), contextlib.suppress(JamFinished):
+        with _graceful_stop(self), contextlib.suppress(PlayFinished):
             while not self._stop_requested and (max_turns is None or len(out) < max_turns):
                 outcome = self._attempt_turn(day=day, plan_source=plan_source)
                 if outcome is not None:
@@ -489,7 +489,7 @@ class ExperimentRunner:
 
         Wybor rytmow jest powtarzalny, wiec wystarczy przejsc te same tury
         jeszcze raz: AI i losowanie trafia dokladnie w miejsce, w ktorym byly.
-        Przy jam session (`planned=False`) rytmy podawal czlowiek, wiec
+        Przy graniu na zywo (`planned=False`) rytmy podawal czlowiek, wiec
         bierzemy je z zapisu.
         """
         for turn in turns:

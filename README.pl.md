@@ -1,4 +1,4 @@
-# Mycelial Orchestra — jam session z grzybem
+# Mycelial Orchestra
 
 [English](README.md) · **Polski**
 
@@ -83,7 +83,7 @@ Ze sprzętem (po wgraniu firmware, patrz [docs/hardware.md](docs/hardware.md)):
 myco doctor --port COM3                              # czy układ odpowiada
 myco notify                                          # raz: powiadomienia na telefon
 myco listen --port COM3 --hours 48 --out data/nasluch   # etap 2: sam nasłuch
-myco panel --port COM3 --out data/jam                # granie w przeglądarce
+myco panel --port COM3 --out data/live               # granie w przeglądarce
 myco run --port COM3 --turns 36 --days 3 --out data/sesja   # etapy 4-6
 myco report data/sesja --print
 myco sonify data/sesja --out out/koncert
@@ -100,9 +100,9 @@ pracy przez Wi-Fi zamiast `--port` podaj `--host 192.168.1.42`.
 | `myco demo` | cały eksperyment na symulatorze: dane, raport, MIDI, WAV |
 | `myco doctor` | czy układ odpowiada, jaki ma szum i rozdzielczość |
 | `myco listen` | etap 2: zapis bez bodźców przez zadaną liczbę godzin |
-| `myco app` | jam session we własnym oknie: pianino, gitara albo nagranie |
-| `myco panel` | jam session w przeglądarce: pianino, gitara albo nagranie |
-| `myco play` | jam session w terminalu, z mikrofonem, pianinem MIDI albo klawiszem |
+| `myco app` | granie na żywo we własnym oknie: pianino, gitara albo nagranie |
+| `myco panel` | granie na żywo w przeglądarce: pianino, gitara albo nagranie |
+| `myco play` | granie na żywo w terminalu, z mikrofonem, pianinem MIDI albo klawiszem |
 | `myco phrase` | co program słyszy w nagraniu; zapisuje frazy dla AI |
 | `myco run` | etapy 4–6: tury z rytmem, AI na przemian z losowaniem |
 | `myco ear` | grzybowe ucho: czy z odpowiedzi da się odgadnąć rytm |

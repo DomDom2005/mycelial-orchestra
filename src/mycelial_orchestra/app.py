@@ -31,7 +31,7 @@ from .notify import settings_path
 if TYPE_CHECKING:
     from .panel import PanelServer
 
-TITLE = "Jam session z grzybem"
+TITLE = "Mycelial Orchestra"
 #: Bez tego Windows pokazuje na pasku zadan ikone Pythona.
 WINDOWS_APP_ID = "MycelialOrchestra.Panel"
 #: Na tyle czekamy z zamknieciem programu, az sesja dopisze sie na dysk.

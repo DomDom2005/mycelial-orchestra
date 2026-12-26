@@ -18,7 +18,7 @@ from mycelial_orchestra.devices.simulator import SimulatedMycelium
 from mycelial_orchestra.experiment import ExperimentRunner
 from mycelial_orchestra.guard import Alert
 from mycelial_orchestra.instruments import PhraseBook
-from mycelial_orchestra.live import JamFinished
+from mycelial_orchestra.live import PlayFinished
 from mycelial_orchestra.panel import (
     MAX_AUDIO_BYTES,
     MAX_QUEUE,
@@ -176,7 +176,7 @@ NOTES = '{"notes":[[0,0.4,57,90],[0.5,0.4,60,60],[1.0,0.4,64,90]]}'
 
 
 @pytest.fixture
-def jam(short_config: ExperimentConfig, tmp_path: Path) -> Iterator[PanelServer]:
+def live_panel(short_config: ExperimentConfig, tmp_path: Path) -> Iterator[PanelServer]:
     cfg = replace(short_config, stimulus=short_config.stimulus.for_music())
     selector = RhythmSelector([r.tiled(32) for r in library(size=6, seed=3)], cfg.ai)
     hub = PanelHub(cfg)
@@ -185,38 +185,38 @@ def jam(short_config: ExperimentConfig, tmp_path: Path) -> Iterator[PanelServer]
         yield running
 
 
-def test_fraza_z_pianina_czeka_na_zgode(jam: PanelServer, tmp_path: Path) -> None:
-    status, data = _post(jam, "/api/notes", NOTES)
+def test_fraza_z_pianina_czeka_na_zgode(live_panel: PanelServer, tmp_path: Path) -> None:
+    status, data = _post(live_panel, "/api/notes", NOTES)
     phrase = data["phrase"]
     assert status == 200
     assert (phrase["name"], phrase["key"], phrase["strokes"]) == ("fraza-01", "a-moll", 3)
     # podglad rysuje impuls numer i w chwili i * step, czyli pod jego nuta
     hits = [i * phrase["step"] for i, c in enumerate(phrase["pattern"]) if c == "x"]
     assert hits == pytest.approx(sorted({n[0] for n in phrase["notes"]}), abs=phrase["step"] / 2)
-    assert jam.hub.next_request() is None  # samo zagranie jeszcze nic nie wysyla
+    assert live_panel.hub.next_request() is None  # samo zagranie jeszcze nic nie wysyla
     assert not (tmp_path / "frazy").exists()
 
-    assert _post(jam, "/api/phrase", '{"name":"fraza-01"}')[0] == 200
-    assert _post(jam, "/api/phrase", '{"name":"fraza-01"}')[0] == 200  # jeszcze raz to samo
-    snapshot = jam.hub.snapshot()
+    assert _post(live_panel, "/api/phrase", '{"name":"fraza-01"}')[0] == 200
+    assert _post(live_panel, "/api/phrase", '{"name":"fraza-01"}')[0] == 200  # jeszcze raz to samo
+    snapshot = live_panel.hub.snapshot()
     assert snapshot["queue"] == ["♪fraza-01", "♪fraza-01"]
     assert snapshot["phrases"] == [{"name": "fraza-01", "key": "a-moll"}]
     assert (tmp_path / "frazy" / "fraza-01.json").exists()
-    assert jam.hub.book is not None
-    plan = PanelInput(jam.hub, jam.hub.book.selector)()
+    assert live_panel.hub.book is not None
+    plan = PanelInput(live_panel.hub, live_panel.hub.book.selector)()
     assert plan is not None and plan.agent == "human"
     assert plan.rhythm.levels_text == phrase["levels"]
 
 
-def test_nagranie_z_mikrofonu_przegladarki(jam: PanelServer, tmp_path: Path) -> None:
+def test_nagranie_z_mikrofonu_przegladarki(live_panel: PanelServer, tmp_path: Path) -> None:
     t = np.arange(ANALYSIS_RATE_HZ // 2) / ANALYSIS_RATE_HZ
     tone = sum(np.sin(2 * np.pi * 220 * k * t) / k for k in (1, 2, 3, 4)) * np.exp(-6 * t) * 0.3
     audio = np.concatenate([np.zeros(4000), np.tile(tone, 3)])
     pcm = (audio * 32767).astype("<i2").tobytes()
-    status, data = _post(jam, "/api/audio", pcm)
+    status, data = _post(live_panel, "/api/audio", pcm)
     assert status == 200
     assert data["phrase"]["strokes"] == 3
-    assert _post(jam, "/api/phrase", json.dumps({"name": data["phrase"]["name"]}))[0] == 200
+    assert _post(live_panel, "/api/phrase", json.dumps({"name": data["phrase"]["name"]}))[0] == 200
     assert (tmp_path / "frazy" / "fraza-01.wav").exists()
 
 
@@ -232,23 +232,23 @@ def test_nagranie_z_mikrofonu_przegladarki(jam: PanelServer, tmp_path: Path) -> 
     ],
 )
 def test_zla_fraza_dostaje_wyjasnienie(
-    jam: PanelServer, path: str, body: str | bytes, status: int
+    live_panel: PanelServer, path: str, body: str | bytes, status: int
 ) -> None:
-    got, data = _post(jam, path, body)
+    got, data = _post(live_panel, path, body)
     assert (got, bool(data["error"])) == (status, True)
-    assert jam.hub.next_request() is None
+    assert live_panel.hub.next_request() is None
 
 
-def test_fraza_wymaga_klucza_i_trybu_grania(jam: PanelServer, server: PanelServer) -> None:
-    assert _post(jam, "/api/notes", NOTES, key="zly")[0] == 403
-    assert _post(jam, "/api/audio", b"\0" * 5000, key="zly")[0] == 403
+def test_fraza_wymaga_klucza_i_trybu_grania(live_panel: PanelServer, server: PanelServer) -> None:
+    assert _post(live_panel, "/api/notes", NOTES, key="zly")[0] == 403
+    assert _post(live_panel, "/api/audio", b"\0" * 5000, key="zly")[0] == 403
     assert _post(server, "/api/notes", NOTES)[0] == 400  # bez repertuaru
 
 
-def test_wystukany_rytm_wypelnia_siatke_frazy(jam: PanelServer) -> None:
-    assert _post(jam, "/api/rhythm", '{"pattern":"x..x..x."}')[0] == 200
-    assert jam.hub.book is not None
-    plan = PanelInput(jam.hub, jam.hub.book.selector)()
+def test_wystukany_rytm_wypelnia_siatke_frazy(live_panel: PanelServer) -> None:
+    assert _post(live_panel, "/api/rhythm", '{"pattern":"x..x..x."}')[0] == 200
+    assert live_panel.hub.book is not None
+    plan = PanelInput(live_panel.hub, live_panel.hub.book.selector)()
     assert plan is not None
     assert plan.rhythm.as_string() == "x..x..x." * 4
 
@@ -336,7 +336,7 @@ def test_ludzie_maja_pierwszenstwo_przed_programem(short_config: ExperimentConfi
     hub.command("/api/autopilot", {"on": False})
     assert source() is None
     hub.command("/api/stop", {})
-    with pytest.raises(JamFinished):
+    with pytest.raises(PlayFinished):
         source()
 
 

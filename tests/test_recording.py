@@ -256,9 +256,19 @@ def test_wznowienie_z_inna_konfiguracja_jest_odrzucane(
 ) -> None:
     with SessionWriter(tmp_path / "s", short_config):
         pass
-    other = replace(short_config, name="inna")
+    other = replace(short_config, turn=replace(short_config.turn, listen_s=999.0))
     with pytest.raises(ValueError, match="inna konfiguracje"):
         SessionWriter(tmp_path / "s", other, resume=True).open()
+
+
+def test_wznowienie_nie_patrzy_na_nazwe_eksperymentu(
+    tmp_path: Path, short_config: ExperimentConfig
+) -> None:
+    path = tmp_path / "s"
+    with SessionWriter(path, replace(short_config, name="dawna")) as writer:
+        writer.write_block(_block(short_config))
+    with SessionWriter(path, short_config, resume=True) as writer:
+        assert writer.next_t_s > 0.0
 
 
 def test_wznowienie_bez_sesji_zaczyna_nowa(tmp_path: Path, short_config: ExperimentConfig) -> None:

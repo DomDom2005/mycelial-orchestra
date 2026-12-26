@@ -221,7 +221,7 @@ class SonifyConfig:
 
 @dataclass(frozen=True, slots=True)
 class ExperimentConfig:
-    name: str = "jam-session"
+    name: str = "mycelial-orchestra"
     channels: tuple[ChannelConfig, ...] = ()
     turn: TurnConfig = field(default_factory=TurnConfig)
     stimulus: StimulusConfig = field(default_factory=StimulusConfig)
@@ -358,7 +358,7 @@ def config_from_dict(data: dict[str, Any]) -> ExperimentConfig:
         raw.setdefault("name", f"ch{i}")
         channels.append(ChannelConfig(**raw))
     return ExperimentConfig(
-        name=str(data.get("name", "jam-session")),
+        name=str(data.get("name", "mycelial-orchestra")),
         channels=tuple(channels),
         turn=_build(TurnConfig, data, "turn"),
         stimulus=_build(StimulusConfig, data, "stimulus"),

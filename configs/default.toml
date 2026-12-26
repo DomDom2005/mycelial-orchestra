@@ -1,6 +1,6 @@
 # Konfiguracja domyslna: 8 pudelek, tura 20 minut, impulsy +/-0,5 V.
 # Wszystkie czasy w sekundach, napiecia w woltach.
-name = "jam-session"
+name = "mycelial-orchestra"
 
 # -- kanaly ------------------------------------------------------------------
 # Cztery moduly ADS1115 po dwa wejscia roznicowe: AIN0-AIN1 (mux 0) i AIN2-AIN3 (mux 3).

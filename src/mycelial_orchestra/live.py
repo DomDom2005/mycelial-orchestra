@@ -52,7 +52,7 @@ from .sonify import (
 TAP_SLOT_S = 0.35
 
 
-class JamFinished(Exception):
+class PlayFinished(Exception):
     """Grajacy skonczyl: nie zaczynamy kolejnej tury."""
 
 
@@ -79,7 +79,7 @@ def plan_from_text(text: str, selector: RhythmSelector, *, slots: int, index: in
     """Zrozum odpowiedz grajacego: `ai`, `cisza`, `koniec`, nazwa albo wzor rytmu."""
     word = text.strip().lower()
     if word in {"koniec", "q"}:
-        raise JamFinished
+        raise PlayFinished
     if word == "ai":
         return selector.ask_ai(index)
     if word == "cisza":
@@ -113,7 +113,7 @@ class ScriptedInput:
         try:
             index, text = next(self._entries)
         except StopIteration:
-            raise JamFinished from None
+            raise PlayFinished from None
         return plan_from_text(text, self.selector, slots=self.slots, index=index)
 
 
@@ -147,7 +147,7 @@ class KeyboardInput:
             text = self.ask(self.prompt)
             self._answers.put(text if text.strip() else self.capture(TAP_SLOTS))
         except EOFError:
-            self._answers.put(JamFinished())
+            self._answers.put(PlayFinished())
         except Exception as exc:  # blad ma dotrzec do petli glownej, a nie zginac w watku
             self._answers.put(exc)
 

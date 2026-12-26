@@ -7,7 +7,7 @@ Polecenia:
 * ``myco listen``     - etap 2: nasluch bez bodzcow
 * ``myco app``        - panel we wlasnym oknie programu, bez przegladarki
 * ``myco panel``      - panel w przegladarce: wykresy, grzybnia, rytm z telefonu
-* ``myco play``       - jam session w terminalu: grasz na instrumencie, grzybnia odpowiada
+* ``myco play``       - granie na zywo w terminalu: grasz na instrumencie, grzybnia odpowiada
 * ``myco phrase``     - co program slyszy w nagraniu gitary albo pianina
 * ``myco run``        - etap 4-6: tury z rytmem, AI i kontrolami
 * ``myco ear``        - grzybowe ucho: czy z odpowiedzi da sie odgadnac rytm
@@ -415,7 +415,7 @@ def _for_music(cfg: ExperimentConfig) -> ExperimentConfig:
     return replace(cfg, stimulus=cfg.stimulus.for_music())
 
 
-def _jam_selector(args: argparse.Namespace, cfg: ExperimentConfig) -> RhythmSelector:
+def _play_selector(args: argparse.Namespace, cfg: ExperimentConfig) -> RhythmSelector:
     """Gotowe rytmy na poczatek; zagrane frazy dochodza w trakcie i je zastepuja."""
     ready = library(size=args.library, seed=args.seed, slots=TAP_SLOTS)
     return RhythmSelector([r.tiled(cfg.stimulus.slots) for r in ready], cfg.ai)
@@ -459,10 +459,10 @@ def cmd_run(args: argparse.Namespace) -> int:
 
 
 def cmd_play(args: argparse.Namespace) -> int:
-    """Jam session: gra czlowiek (albo AI na zyczenie), grzybnia odpowiada."""
+    """Granie na zywo: gra czlowiek (albo AI na zyczenie), grzybnia odpowiada."""
     cfg = _for_music(_config(args))
     slots = cfg.stimulus.slots
-    selector = _jam_selector(args, cfg)
+    selector = _play_selector(args, cfg)
     if args.rhythms:
         entries = args.rhythms.split(",")
         args.turns = min(args.turns or len(entries), len(entries))
@@ -511,8 +511,8 @@ def cmd_play(args: argparse.Namespace) -> int:
 
 
 def cmd_panel(args: argparse.Namespace) -> int:
-    """Jam session w przegladarce: frazy z instrumentu albo rytmy, reszte gra program."""
-    return _jam_panel(args)
+    """Granie na zywo w przegladarce: frazy z instrumentu albo rytmy, reszte gra program."""
+    return _play_panel(args)
 
 
 def cmd_app(args: argparse.Namespace) -> int:
@@ -522,15 +522,15 @@ def cmd_app(args: argparse.Namespace) -> int:
         print(f"Na pulpicie jest skrot: {name}")
         return 0
     webview = desktop.load_webview()
-    window = desktop.AppWindow(lambda on_panel: _jam_panel(args, on_panel))
+    window = desktop.AppWindow(lambda on_panel: _play_panel(args, on_panel))
     return window.run(webview, confirm_close=not _is_simulated(args))
 
 
-def _jam_panel(
+def _play_panel(
     args: argparse.Namespace, on_panel: Callable[[PanelServer], None] | None = None
 ) -> int:
     cfg = _for_music(_config(args))
-    selector = _jam_selector(args, cfg)
+    selector = _play_selector(args, cfg)
     with _measurement(args, cfg, mode="play", on_panel=on_panel) as m:
         assert m.hub is not None
         m.hub.use_book(_phrase_book(args, cfg, selector, m.writer.path))
@@ -747,7 +747,7 @@ def cmd_sessions(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="myco",
-        description="Mycelial Orchestra: jam session z grzybem (akwizycja, analiza, AI, muzyka)",
+        description="Mycelial Orchestra: granie z zywa grzybnia (akwizycja, analiza, AI, muzyka)",
     )
     parser.add_argument("--json", action="store_true", help="wypisz wynik jako JSON")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -874,7 +874,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_panel_options(p)
     p.set_defaults(func=cmd_run)
 
-    p = sub.add_parser("play", help="jam session: ty grasz, grzybnia odpowiada")
+    p = sub.add_parser("play", help="granie na zywo: ty grasz, grzybnia odpowiada")
     add_config_options(p)
     add_device_options(p)
     add_sound_options(p)
@@ -895,7 +895,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_session_options(p)
     p.set_defaults(func=cmd_play)
 
-    def add_jam_options(p: argparse.ArgumentParser) -> None:
+    def add_play_options(p: argparse.ArgumentParser) -> None:
         add_config_options(p)
         add_device_options(p)
         add_sound_options(p)
@@ -905,12 +905,12 @@ def build_parser() -> argparse.ArgumentParser:
         p.add_argument("--library", type=int, default=16, help="z ilu rytmow wybiera program")
 
     p = sub.add_parser("panel", help="panel w przegladarce: wykresy, grzybnia, rytm z telefonu")
-    add_jam_options(p)
+    add_play_options(p)
     add_panel_options(p, optional=False)
     p.set_defaults(func=cmd_panel)
 
     p = sub.add_parser("app", help="panel we wlasnym oknie programu, bez przegladarki")
-    add_jam_options(p)
+    add_play_options(p)
     p.add_argument("--panel-port", type=int, default=DEFAULT_PORT)
     p.add_argument("--local", action="store_true", help="panel tylko na tym komputerze")
     p.add_argument(

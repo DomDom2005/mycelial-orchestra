@@ -1,4 +1,4 @@
-"""Mycelial Orchestra: jam session z grzybem.
+"""Mycelial Orchestra: granie z zywa grzybnia.
 
 Pakiet laczy cztery rzeczy:
 

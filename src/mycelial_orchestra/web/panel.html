@@ -96,6 +96,18 @@
       <label class="switch"><input type="checkbox" id="autopilot"> <span>Gdy nikt nie gra, rytm wybiera program</span></label>
     </section>
 
+    <section class="film" id="film" aria-labelledby="film-title" hidden>
+      <h2 id="film-title">Film z koncertu</h2>
+      <p id="film-note" class="note" role="status"></p>
+      <progress id="film-progress" max="1" aria-label="Postęp robienia filmu" hidden></progress>
+      <video id="film-video" controls playsinline preload="metadata" hidden></video>
+      <div class="film-actions">
+        <button id="film-make" type="button">Zrób film</button>
+        <button id="film-show" type="button" hidden>Pokaż plik w folderze</button>
+        <a id="film-save" hidden>Zapisz film</a>
+      </div>
+    </section>
+
     <section class="ear" id="ear" aria-labelledby="ear-title" hidden>
       <h2 id="ear-title">Grzybowe ucho</h2>
       <p class="note">Model patrzy tylko na odpowiedź i zgaduje, który rytm zagrał.</p>

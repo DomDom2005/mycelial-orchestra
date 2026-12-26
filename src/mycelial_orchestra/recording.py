@@ -376,7 +376,8 @@ def load_session(path: str | Path) -> Session:
 
     opener = gzip.open if signal_path.suffix == ".gz" else open
     with opener(signal_path, "rt", encoding="utf-8", newline="") as fh:  # type: ignore[operator]
-        reader = csv.reader(fh)
+        # sesja moze wlasnie trwac: wiersz bez konca linii jest zapisany do polowy
+        reader = csv.reader(line for line in fh if line.endswith("\n"))
         header = next(reader)
         rows = [row for row in reader if row]
     if rows and len(rows[-1]) != len(header):

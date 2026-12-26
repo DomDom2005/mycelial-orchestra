@@ -24,12 +24,14 @@ export function filmSection({ $, key, command, inApp, onPlay }) {
     else $("film-progress").removeAttribute("value");
 
     // Po zakonczeniu pomiaru serwer dziala dalej tylko we wlasnym oknie programu.
-    $("film-make").hidden = working || (finished && !inApp);
+    // W przegladarce zostaje wtedy sam napis, gdzie lezy plik.
+    const offline = finished && !inApp;
+    $("film-make").hidden = working || offline;
     $("film-make").disabled = !film.ready;
     $("film-make").textContent = done ? "Zrób nowy film" : "Zrób film";
-    $("film-show").hidden = !done || !local;
-    $("film-save").hidden = !done;
-    video.hidden = !done;
+    $("film-show").hidden = !done || !local || offline;
+    $("film-save").hidden = !done || offline;
+    video.hidden = !done || offline;
     if (done && loaded !== film.name) {
       loaded = film.name;
       const address = `/film.mp4?k=${encodeURIComponent(key)}&f=${encodeURIComponent(film.name)}`;
@@ -37,7 +39,7 @@ export function filmSection({ $, key, command, inApp, onPlay }) {
       $("film-save").href = address;
       $("film-save").download = film.name;
     }
-    if (!done && !video.paused) video.pause();
+    if (video.hidden && !video.paused) video.pause();
 
     if (working) say(film.text);
     else if (done) say(`Gotowe: ${film.seconds} s. Plik ${film.name} leży obok nagranej sesji.`);

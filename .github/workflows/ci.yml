@@ -59,6 +59,7 @@ jobs:
       - name: Prawdziwe okno, MIDI, mikrofon i album
         run: python tests/check_window.py
       - name: Film w prawdziwym oknie, z pobraniem brakujacego pakietu
+        if: ${{ !cancelled() }}
         run: |
           pip uninstall -y av
           python tests/check_film_window.py film-z-okna

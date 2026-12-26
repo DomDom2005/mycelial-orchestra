@@ -206,9 +206,11 @@ def test_muzyka_gra_w_trakcie_tury_i_milczy_w_czasie_impulsow(
 
     phrase = max(recorder.played, key=lambda item: len(item[1]))
     assert phrase[0] == pytest.approx((turn.total_s - turn.rest_s) / 10.0)
-    sources = {n.source for n in phrase[1]}
-    assert {"live1", "live2", "live3", "live4"} <= sources
-    assert not any(s.startswith(("killed", "substrate")) for s in sources)
+    voices = {n.source: n for n in phrase[1] if n.instrument}
+    assert set(voices) == {c.name for c in full_config.channels}
+    assert len({n.instrument for n in voices.values()}) == 8  # kazde pudelko gra na czym innym
+    heard = {name for name, n in voices.items() if n.gain > 0}
+    assert heard == {"live1", "live2", "live3", "live4"}  # kontrole czekaja wyciszone
 
 
 # --------------------------------------------------------------- cala sesja ---

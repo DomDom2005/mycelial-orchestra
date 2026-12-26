@@ -70,6 +70,24 @@ main section { background: var(--surface); border-radius: var(--radius); padding
 main .stage { padding: 0; overflow: hidden; }
 .stage canvas { display: block; width: 100%; }
 
+.desk { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+.seat { background: var(--ground); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; display: grid; gap: 8px; }
+.seat header { display: flex; align-items: center; gap: 8px; font-size: .875rem; }
+.seat header span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seat header::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: #3b3846; transition: background .5s; }
+.seat.sounds header::before { background: var(--control); transition: none; }
+.seat.live.sounds header::before { background: var(--live); }
+.seat .choice { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 6px; }
+.seat select {
+  font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px; min-height: 44px; min-width: 0;
+}
+.seat .choice button { padding: 0; }
+.seat .volume { display: grid; grid-template-columns: minmax(0, 1fr) 4.2em; align-items: center; gap: 8px; }
+.seat input { width: 100%; min-height: 32px; margin: 0; accent-color: var(--control); }
+.seat.live input { accent-color: var(--live); }
+.seat output { font-size: .8rem; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+
 .pad { display: grid; gap: 12px; }
 .cells { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; touch-action: manipulation; }
 .cells button {
@@ -178,11 +196,15 @@ dialog img { display: block; margin: 16px auto; border-radius: 8px; background: 
   .wide, .side { display: contents; }
   .stage { order: 1; }
   .pad, .ear { order: 2; }
+  .orchestra { order: 3; }
   .turns { order: 3; }
   .charts { order: 4; }
   .log { order: 5; }
 }
 @media (max-width: 560px) {
+  .desk { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .seat { padding: 8px; }
+  .seat header { flex-wrap: wrap; gap: 2px 8px; }
   .room { margin-left: 0; width: 100%; }
   .room dt { font-size: .8rem; }
   .tools { width: 100%; }

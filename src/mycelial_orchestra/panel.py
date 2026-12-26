@@ -22,7 +22,7 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +33,8 @@ from urllib.parse import parse_qs, urlsplit
 import numpy as np
 
 from .ai.selector import RhythmSelector, TurnPlan
+from .album import PATHS as ALBUM_PATHS
+from .album import Album
 from .config import TAP_SLOTS, ExperimentConfig
 from .devices.base import Block
 from .ear import GROUP_LABELS, LiveEar
@@ -61,6 +63,8 @@ _ASSETS = {
     "/": ("panel.html", "text/html; charset=utf-8"),
     "/panel.css": ("panel.css", "text/css; charset=utf-8"),
     "/panel.js": ("panel.js", "text/javascript; charset=utf-8"),
+    "/album.js": ("album.js", "text/javascript; charset=utf-8"),
+    "/album.css": ("album.css", "text/css; charset=utf-8"),
     "/colony.js": ("colony.js", "text/javascript; charset=utf-8"),
     "/orchestra.js": ("orchestra.js", "text/javascript; charset=utf-8"),
 }
@@ -549,12 +553,23 @@ class PanelServer:
     lan
         True: panel otworzy tez telefon w tej samej sieci Wi-Fi. False: tylko
         ten komputer.
+    album
+        Dawne sesje do posluchania; None: panel ich nie pokazuje.
     """
 
     def __init__(
-        self, hub: PanelHub, *, port: int = DEFAULT_PORT, lan: bool = False, key: str | None = None
+        self,
+        hub: PanelHub,
+        *,
+        port: int = DEFAULT_PORT,
+        lan: bool = False,
+        key: str | None = None,
+        album: Album | None = None,
     ) -> None:
         self.hub = hub
+        self.album = album
+        #: True: po pomiarze strona dziala dalej, az ktos zawola `close`
+        self.keep_open = False
         self.lan = lan
         self.key = key or secrets.token_urlsafe(9)
         self._httpd = self._bind(port)
@@ -591,6 +606,10 @@ class PanelServer:
     def __exit__(self, *exc: object) -> None:
         self.hub.finish()
         self.hub.drain()
+        if not self.keep_open:
+            self.close()
+
+    def close(self) -> None:
         self._httpd.shutdown()
         self._httpd.server_close()
 
@@ -615,7 +634,13 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             pass  # wpisy o kazdym pobraniu zasypalyby okno terminala
 
-        def _reply(self, status: int, body: bytes, content_type: str) -> None:
+        def _reply(
+            self,
+            status: int,
+            body: bytes,
+            content_type: str,
+            headers: Mapping[str, str] | None = None,
+        ) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
@@ -626,6 +651,8 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
                 "Content-Security-Policy",
                 "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'",
             )
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
 
@@ -661,6 +688,12 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
             elif url.path == "/events":
                 if self._allowed(key):
                     self._stream()
+            elif url.path in ALBUM_PATHS and server.album is not None:
+                if self._allowed(key):
+                    reply = server.album.respond(
+                        url.path, parse_qs(url.query), self.headers.get("Range")
+                    )
+                    self._reply(reply.status, reply.body, reply.content_type, reply.headers)
             elif url.path == "/phone.svg":
                 if self._allowed(key):
                     phone = server.phone_url

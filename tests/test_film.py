@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import shutil
 import subprocess
 import sys
 import time
@@ -26,6 +27,7 @@ from mycelial_orchestra.devices.base import Block
 from mycelial_orchestra.devices.simulator import SimulatedMycelium
 from mycelial_orchestra.experiment import ExperimentRunner
 from mycelial_orchestra.live import human_plan
+from mycelial_orchestra.orchestra import Orchestra
 from mycelial_orchestra.panel import PanelHub, PanelServer
 from mycelial_orchestra.phrase import Phrase, PlayedNote
 from mycelial_orchestra.recording import Session, SessionWriter, load_session
@@ -193,6 +195,22 @@ def test_sesja_bez_zywej_odpowiedzi(tmp_path: Path, full_config: ExperimentConfi
         writer.write_block(Block(samples=silent, t0_s=0.0, sample_rate_hz=1.0))
     with pytest.raises(ValueError, match="nie ma kto zagrać"):
         film.plan_film(load_session(tmp_path / "s"))
+
+
+def test_wyciszona_orkiestra_mowi_co_zrobic(concert: Path, tmp_path: Path) -> None:
+    folder = tmp_path / "sesja"
+    shutil.copytree(concert, folder)
+    session = load_session(folder)
+    orchestra = Orchestra(session.config.channels, session_dir=folder)
+    for name in session.channel_names:
+        orchestra.tune(name, volume=0)
+    with pytest.raises(ValueError, match="wyciszone"):
+        film.plan_film(session)
+    orchestra.tune("live2", volume=50)
+    assert {n.source for s in film.plan_film(session) for n in s.answer} == {"live2"}
+    session.signals[:] = np.nan
+    with pytest.raises(ValueError, match="nie ma sygnału"):
+        film.plan_film(session)
 
 
 def test_urwany_wiersz_nie_udaje_skoku_napiecia(session: Session) -> None:

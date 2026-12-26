@@ -232,6 +232,8 @@ function checkView() {
   ];
 }
 
+const filming = () => !$("film-progress").hidden;
+
 function passedView() {
   const dry = W.stage === "dry";
   const again = button("Sprawdź jeszcze raz", () => ask("check", { stage: W.stage }));
@@ -254,7 +256,7 @@ function passedView() {
     ...head,
     el("section", { className: "card" },
       el("h3", {}, "Gotowe do przełączenia"),
-      $("film-progress").hidden ? null
+      !filming() ? null
         : el("p", { className: "note" }, "Film, który teraz się robi, dokończy się sam. Znajdziesz go w folderze tamtej sesji."),
       check("mains", "Nic w układzie nie jest podłączone do gniazdka: ani laptop, ani płytka."),
       W.board.usb && W.on_mains ? el("p", { className: "alarm" }, "Laptop jest teraz na ładowarce. Odłącz ją.") : null,
@@ -290,7 +292,7 @@ function render(force = false) {
     open.hidden = false;
     open.textContent = W.current ? "Układ podłączony" : "Podłącz grzybnię";
   }
-  const now = JSON.stringify([W, failure]);
+  const now = JSON.stringify([W, failure, filming()]);
   if (!dialog.open || !W || (!force && now === shown)) return;
   shown = now;
   const passed = W.passed && !choice.editing;

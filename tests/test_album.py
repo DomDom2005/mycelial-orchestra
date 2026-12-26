@@ -23,6 +23,7 @@ import pytest
 from mycelial_orchestra import album as album_module
 from mycelial_orchestra.album import Album, album_notes, render_mp3
 from mycelial_orchestra.config import ExperimentConfig
+from mycelial_orchestra.orchestra import Orchestra
 from mycelial_orchestra.panel import PanelHub, PanelServer
 from mycelial_orchestra.recording import Session, SessionWriter, load_session
 
@@ -207,11 +208,27 @@ def test_w_czasie_impulsow_slychac_rytm_a_nie_elektronike(session: Session) -> N
     hits = [n for n in notes if n.source == "rytm"]
     fungus = [n for n in notes if n.source != "rytm"]
     assert hits and fungus
-    assert {session.group_of(n.source) for n in fungus} == {"live"}
+    # stara sesja, bez zapisanej orkiestry: slychac sama zywa grzybnie, na instrumentach
+    heard = [n for n in fungus if n.loudness]
+    assert {session.group_of(n.source) for n in heard} == {"live"}
+    assert all(n.instrument for n in heard)
     for event in (e for e in session.events if "onsets_s" in e):
         first = np.searchsorted(session.times_s, event["t_start_s"]) / rate / cfg.speedup
         last = np.searchsorted(session.times_s, event["t_end_s"] + guard) / rate / cfg.speedup
         assert not [n for n in fungus if first + 0.05 < n.t_s < last - 0.05]
+
+
+def test_album_gra_zapisany_sklad_orkiestry(session: Session) -> None:
+    orchestra = Orchestra.open(session.config.channels, session.path)
+    for name in session.channel_names:
+        orchestra.tune(name, volume=0)
+    orchestra.tune("killed1", instrument="organy", volume=50)
+    heard = {
+        (n.source, n.instrument)
+        for n in album_notes(session)[0]
+        if n.loudness and n.source != "rytm"
+    }
+    assert heard == {("killed1", "organy")}
 
 
 def test_dluga_sesja_gra_szybciej_a_przerwy_sa_wyciete(session: Session) -> None:

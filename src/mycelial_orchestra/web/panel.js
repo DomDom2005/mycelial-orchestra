@@ -1,4 +1,5 @@
 import { Colony } from "/colony.js";
+import { Orchestra } from "/orchestra.js";
 
 const params = new URLSearchParams(location.search);
 const key = params.get("k") ?? "";
@@ -71,6 +72,7 @@ const HANDLERS = {
   hello(m) {
     S = m;
     build();
+    orchestra.build(S.channels.map((c) => ({ ...c, subtitle: subtitle(c) })), S.instruments, S.orchestra);
     showNow();
     showControls();
     showTurns();
@@ -123,6 +125,7 @@ const HANDLERS = {
     showAlerts();
     showLog();
   },
+  orchestra(m) { orchestra.show(m.orchestra); },
   notes(m) { playNotes(m.notes); },
   finished() {
     S.finished = true;
@@ -429,7 +432,11 @@ function voice(at, duration, frequency, volume, drum, plucked = false) {
 function playNotes(notes) {
   if (!audio?.on || recorder) return; // mikrofon nie moze slyszec odpowiedzi grzybni
   const start = audio.context.currentTime + 0.05;
-  for (const [t, duration, midi, velocity, channel] of notes) {
+  for (const [t, duration, midi, velocity, channel, box = -1] of notes) {
+    if (box >= 0) {
+      orchestra.play(box, start + t, duration, midi, velocity);
+      continue;
+    }
     const drum = channel === 9;
     voice(start + t, duration, drum ? 170 : 440 * 2 ** ((midi - 69) / 12),
       (velocity / 127) * (drum ? 0.5 : channel === PLAYER ? 0.2 : 0.12), drum, channel === PLAYER);
@@ -446,12 +453,20 @@ async function switchSound(on) {
     const limiter = context.createDynamicsCompressor();
     limiter.connect(context.destination);
     audio = { context, out: limiter, on: false };
+    orchestra.connect(context, limiter);
   }
   audio.on = on;
   await (audio.on ? audio.context.resume() : audio.context.suspend());
   $("sound").setAttribute("aria-pressed", String(audio.on));
   $("sound").textContent = audio.on ? "Wyłącz dźwięk" : "Włącz dźwięk";
+  orchestra.sound(audio.on);
 }
+
+const orchestra = new Orchestra({
+  root: $("orchestra"), note: $("orchestra-note"), el, command,
+  listen: async () => { if (!audio?.on) await switchSound(true); },
+  recording: () => Boolean(recorder),
+});
 
 // -------------------------------------------------------------- instrumenty ---
 const END_SILENCE_MS = 2000;

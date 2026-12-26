@@ -59,6 +59,7 @@ The program's messages, the reports and the files in `docs/` are in Polish.
 | App | `app.py` | the same panel in its own window, without a browser or a terminal |
 | Guard | `guard.py`, `notify.py` | detects faults during a recording and notifies your phone |
 | Fungal ear | `ear.py` | guesses the rhythm from the response alone, living mycelium against controls |
+| Orchestra | `orchestra.py` | an instrument and a volume for every box |
 | Sonification | `sonify.py` | signal → MIDI and WAV, no external synthesizer |
 | AI | `ai/` | Bayesian regression on rhythm features, Thompson or UCB |
 | Experiment | `experiment.py` | turn loop, safety, learning on the fly |
@@ -165,11 +166,33 @@ or adds anything in a session's folder. It also shows sessions that were cut sho
 being recorded becomes available when it ends; in the app window you can listen to
 it straight away, without restarting.
 
-The music comes from the living mycelium only, sped up 30 times. During the pulses
+You hear what the panel played: each box on its instrument, with the volumes saved
+in that session. Older sessions have no saved orchestra, so the living mycelium plays
+on the default instruments. Time runs 30 times faster. During the pulses
 and for a minute after them you hear the rhythm itself, because the voltage is then
 a trace of the electronics. Gaps in the recording are cut out. A session that would
 last over 10 minutes is sped up more, so two days of listening also fit in 10 minutes.
 Preparing such a long one takes about ten seconds.
+
+### Orchestra
+
+Every box plays its own instrument, in its own register and in one shared key:
+bass, strings, bells and a flute for the living samples, then harp, organ, marimba
+and clarinet. In the "Orkiestra" section you pick another instrument for a box and
+set its volume; ▶ plays a short sample of it. The dot next to a name lights up when
+that box sounds. This changes only what you hear, never the measurement or the AI.
+
+The control boxes start muted, so by default you hear the living mycelium alone.
+Turn them up to compare. **Do not judge by ear who is alive:** pitch and loudness
+follow each box's own fluctuations, so quiet electrical noise from a control
+becomes notes too.
+
+The settings are shared by every open page and kept for the next session (in
+`.mycelial-orchestra/orkiestra.json` in your home folder). The session folder gets
+its own `orkiestra.json`, so `myco sonify` plays the recording with the last
+settings of that session. A session nobody listened to has no such file: then all
+boxes play equally loud. `--channels killed1` makes a box audible even if it was
+muted.
 
 ### As an app
 
@@ -229,9 +252,9 @@ exceed the configured voltage or length.
 
 **The answer.** Mycelium responds over minutes, so you take turns. After the
 listening phase you hear your phrase and then the response, sped up 30 times, in
-the same key, register and tempo. The key and the scale are chosen by the
-program from your playing. The mycelium's voltage decides which note of the scale
-sounds, when and how loud.
+the same key and tempo, each box in the register of its instrument. The key and the
+scale are chosen by the program from your playing. The mycelium's voltage decides
+which note of the scale sounds, when and how loud.
 
 **Your repertoire.** Every phrase you send is saved in the `frazy/` folder of the
 session and appears under "Twoje frazy"; click it to play it again. Repeats
@@ -619,6 +642,7 @@ src/mycelial_orchestra/
     notify.py                 notifications on a phone (ntfy)
     ear.py                    guessing the rhythm from the response
     listeners.py              how sound, panel, guard and ear hook into a measurement
+    orchestra.py              instruments and volumes of the boxes
     sonify.py                 MIDI and WAV
     experiment.py             turn loop
     report.py                 report with the success criteria

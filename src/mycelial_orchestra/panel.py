@@ -43,6 +43,7 @@ from .guard import Alert
 from .instruments import PhraseBook
 from .listeners import Listener
 from .live import PlayFinished, human_plan, plan_from_text
+from .orchestra import INSTRUMENTS, Orchestra
 from .phrase import MAX_PHRASE_S, Phrase, notes_from_rows
 from .rhythms import Rhythm
 from .sonify import Note
@@ -65,6 +66,7 @@ _ASSETS = {
     "/album.js": ("album.js", "text/javascript; charset=utf-8"),
     "/album.css": ("album.css", "text/css; charset=utf-8"),
     "/colony.js": ("colony.js", "text/javascript; charset=utf-8"),
+    "/orchestra.js": ("orchestra.js", "text/javascript; charset=utf-8"),
 }
 
 
@@ -122,6 +124,8 @@ class PanelHub(Listener):
         Ile razy szybciej plynie czas (symulator).
     ear
         Licznik ucha; musi byc wczesniej na liscie sluchaczy niz panel.
+    orchestra
+        Instrumenty i glosnosci pudelek, te same, ktorych uzywa `LivePlayer`.
     """
 
     #: Co ile sekund (zegarowych) panel dostaje nowe probki.
@@ -135,12 +139,14 @@ class PanelHub(Listener):
         speed: float = 1.0,
         simulated: bool = False,
         ear: LiveEar | None = None,
+        orchestra: Orchestra | None = None,
     ) -> None:
         self.config = config
         self.mode = mode
         self.speed = speed
         self.simulated = simulated
         self.ear = ear
+        self.orchestra = orchestra or Orchestra(config.channels)
         rate = config.turn.sample_rate_hz
         self.chunk_s = max(1.0 / rate, self.REFRESH_S * speed)
         keep = int(2 * config.turn.total_s * rate)
@@ -235,6 +241,8 @@ class PanelHub(Listener):
                 "autopilot": self.autopilot,
                 "queue": self._queue_view(),
                 "ear": self._ear_state(),
+                "instruments": [i.to_dict() for i in INSTRUMENTS.values()],
+                "orchestra": self.orchestra.to_list(),
                 "finished": self.finished,
             }
 
@@ -427,6 +435,14 @@ class PanelHub(Listener):
     # -- polecenia z przegladarki ------------------------------------------
     def command(self, path: str, data: dict[str, Any]) -> None:
         """Wykonaj polecenie z panelu; ValueError, gdy nie ma sensu."""
+        if path == "/api/orchestra":  # wolno w kazdym trybie: zmienia dzwiek, a nie pomiar
+            self.orchestra.tune(
+                str(data.get("box", "")),
+                instrument=data.get("instrument"),
+                volume=data.get("volume"),
+            )
+            self._send("orchestra", orchestra=self.orchestra.to_list())
+            return
         if self.mode != "play":
             raise ValueError("w tym trybie rytmy wybiera program, a panel tylko pokazuje")
         with self._lock:
@@ -501,11 +517,22 @@ class PanelSound:
     def __init__(self, hub: PanelHub) -> None:
         self.hub = hub
 
+        self._boxes = {c.name: i for i, c in enumerate(hub.config.channels)}
+
     def play(self, notes: Sequence[Note]) -> None:
+        # Ostatnia liczba to numer pudelka albo -1. Glosnosc doklada przegladarka,
+        # zeby suwak dzialal od razu, takze na nuty, ktore juz brzmia.
         self.hub._send(
             "notes",
             notes=[
-                [round(n.t_s, 3), round(n.duration_s, 3), n.midi_note, n.velocity, n.channel]
+                [
+                    round(n.t_s, 3),
+                    round(n.duration_s, 3),
+                    n.midi_note,
+                    n.velocity,
+                    n.channel,
+                    self._boxes.get(n.source, -1),
+                ]
                 for n in notes
             ],
         )

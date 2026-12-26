@@ -3,7 +3,7 @@
 Sesje to dane pomiarowe, dlatego album otwiera ich pliki tylko do odczytu.
 Gotowe nagrania trzyma w pamieci i niczego nie dopisuje do katalogu sesji.
 
-Muzyka jest ta sama, co w `myco sonify --only-live`, z trzema roznicami:
+Gra ta sama orkiestra, co w panelu (`sonify.concert_notes`), z trzema roznicami:
 
 * przerwy w lacznosci sa wyciete, bo nie ma w nich czego grac,
 * w czasie impulsow i tuz po nich napiecie to slad elektroniki, wiec zamiast
@@ -33,8 +33,9 @@ from urllib.parse import quote
 import numpy as np
 
 from .config import SonifyConfig, config_from_dict
+from .orchestra import FILE_NAME as ORCHESTRA_FILE
 from .recording import Session, list_sessions, load_session
-from .sonify import Note, session_to_notes, to_wav
+from .sonify import Note, concert_notes, to_wav
 
 #: Najdluzsze nagranie, w sekundach muzyki.
 MAX_TRACK_S = 600.0
@@ -48,8 +49,6 @@ MAX_CACHED = 3
 MIN_HIT_GAP_S = 0.08
 HIT_NOTE, HIT_CHANNEL, HIT_VELOCITY = 37, 9, 64
 
-#: Sklad orkiestry zapisany obok sesji; jego zmiana zmienia brzmienie nagrania.
-ORCHESTRA_FILE = "orkiestra.json"
 
 LIST_PATH = "/api/album"
 TRACK_PATH = "/album.mp3"
@@ -271,7 +270,7 @@ def _track_speedup(cfg: SonifyConfig, recorded_s: float) -> float:
 
 
 def album_notes(session: Session) -> tuple[list[Note], SonifyConfig]:
-    """Nuty zywej grzybni razem z rytmami, na ktore odpowiadala."""
+    """Nuty orkiestry razem z rytmami, na ktore odpowiadala."""
     config = session.config
     there = np.isfinite(session.signals)
     kept = there.any(axis=0)
@@ -301,10 +300,9 @@ def album_notes(session: Session) -> tuple[list[Note], SonifyConfig]:
             silent.add(name)
     trimmed = replace(session, times_s=times, signals=clean)
 
-    any_live = any(session.group_of(n) == "live" for n in session.channel_names)
     notes = [
         n
-        for n in session_to_notes(trimmed, cfg=cfg, only_live=any_live)
+        for n in concert_notes(trimmed, cfg=cfg)
         if n.source not in silent
         and not artifact[min(int(n.t_s * cfg.speedup * rate + 0.5), times.size - 1)]
     ]

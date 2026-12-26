@@ -204,6 +204,7 @@ dialog img { display: block; margin: 16px auto; border-radius: 8px; background: 
 @media (max-width: 560px) {
   .desk { grid-template-columns: 1fr 1fr; gap: 8px; }
   .seat { padding: 8px; }
+  .seat select { padding: 6px 2px; font-size: .8rem; }
   .seat header { flex-wrap: wrap; gap: 2px 8px; }
   .room { margin-left: 0; width: 100%; }
   .room dt { font-size: .8rem; }

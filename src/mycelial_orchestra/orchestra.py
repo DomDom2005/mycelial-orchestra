@@ -128,7 +128,7 @@ _ALL = (
         struck=False, attack_s=0.06, ring_s=0.2, level=0.65, vibrato_cents=4.0,
     ),
     Instrument(
-        "syntezator", "miękki syntezator", 89, 48,
+        "syntezator", "syntezator", 89, 48,
         ((1, 1.0), (2, 0.35), (3, 0.15)),
         struck=False, attack_s=0.4, ring_s=1.0, level=0.95, detune_cents=9.0,
     ),

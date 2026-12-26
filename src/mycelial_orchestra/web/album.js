@@ -58,11 +58,12 @@ const STATE = {
   recording: ["Nagrywa się. Posłuchasz jej, gdy się skończy.", ""],
   cut: ["Zapis się urwał. Posłuchasz tego, co zdążyło się nagrać.", ""],
   short: ["Za krótka, żeby coś zagrać.", ""],
+  dry: ["Próba bez grzybni, na samej elektronice. Nie ma tu muzyki.", ""],
   broken: ["Nie umiem odczytać tej sesji, pliki są uszkodzone.", "bad"],
 };
 
 function details(s) {
-  const kind = { true: "symulator", false: "prawdziwa grzybnia" }[s.simulated];
+  const kind = { true: "symulator", false: s.live ? "prawdziwa grzybnia" : "prawdziwy układ" }[s.simulated];
   return [kind, s.recorded_s && `${hours(s.recorded_s)} pomiaru`, s.turns && turns(s.turns),
     s.music_s >= 1 && `${music(s.music_s)} muzyki`].filter(Boolean).join(" · ");
 }

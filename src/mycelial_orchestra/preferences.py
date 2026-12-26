@@ -220,6 +220,10 @@ def _when(moment: datetime) -> str:
     return f"{moment.day} {MONTHS[moment.month - 1]}, {moment:%H:%M}"
 
 
+def _kind(session: SavedSession) -> str:
+    return "Prawdziwa grzybnia" if session.config.live_channels else "Próba bez grzybni"
+
+
 def data_sets(sessions: Sequence[SavedSession], current: Path) -> list[DataSet]:
     """Zestawy do wyboru; pierwszy to ten, ktory dotyczy trwajacego pomiaru."""
     sims: list[DataSet] = []
@@ -236,12 +240,12 @@ def data_sets(sessions: Sequence[SavedSession], current: Path) -> list[DataSet]:
             real.setdefault(s.setup, []).append(s)
             if now:
                 alone.append(
-                    DataSet(f"s-{s.folder.name}", "Prawdziwa grzybnia: tylko ta sesja", False, [s])
+                    DataSet(f"s-{s.folder.name}", f"{_kind(s)}: tylko ta sesja", False, [s])
                 )
     merged = []
     for group in real.values():
         first, last = group[-1], group[0]
-        label = f"Prawdziwa grzybnia: od {_when(first.created)}, nagrań: {len(group)}"
+        label = f"{_kind(last)}: od {_when(first.created)}, nagrań: {len(group)}"
         merged.append(DataSet(f"r-{first.folder.name}", label, False, group[::-1]))
         if last.folder == current and len(group) == 1:
             alone.clear()

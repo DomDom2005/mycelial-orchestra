@@ -114,6 +114,7 @@ class Album:
             "created": "",
             "state": "broken",
             "simulated": None,
+            "live": True,
             "recorded_s": 0.0,
             "music_s": 0.0,
             "turns": 0,
@@ -127,9 +128,13 @@ class Album:
             signal = self._signal(signal_path)
             row["recorded_s"] = signal.recorded / rate
             row["turns"] = _count_turns(path / "turns.jsonl")
-            cfg = config_from_dict(meta["config"]).sonify
+            config = config_from_dict(meta["config"])
+            row["live"] = bool(config.live_channels)
+            cfg = config.sonify
             row["music_s"] = row["recorded_s"] / _track_speedup(cfg, row["recorded_s"])
             row["state"] = self._state(path, meta, signal, row["music_s"])
+            if not row["live"] and row["state"] in ("done", "cut"):
+                row["state"] = "dry"  # proba na opornikach: kontrole sa wyciszone, bylaby cisza
         except (OSError, EOFError, zlib.error, ValueError, KeyError, TypeError, AttributeError):
             pass  # zostaje "broken" z tym, co udalo sie odczytac
         return row
@@ -208,6 +213,7 @@ _WHY_NOT = {
     "recording": "ta sesja jeszcze się nagrywa, posłuchasz jej, gdy się skończy",
     "short": "ta sesja jest za krótka, żeby coś zagrać",
     "broken": "pliki tej sesji są uszkodzone",
+    "dry": "w tej sesji nie ma żywej grzybni, więc nie ma czego słuchać",
 }
 
 

@@ -24,9 +24,13 @@ import pytest
 
 import board
 from mycelial_orchestra import cli, wizard
+from mycelial_orchestra.album import Album
 from mycelial_orchestra.config import ExperimentConfig, load_config
+from mycelial_orchestra.devices.simulator import SimulatedMycelium
+from mycelial_orchestra.experiment import ExperimentRunner
 from mycelial_orchestra.panel import PanelHub, PanelServer
-from mycelial_orchestra.recording import load_session
+from mycelial_orchestra.preferences import Preferences
+from mycelial_orchestra.recording import SessionWriter, load_session
 from mycelial_orchestra.wizard import (
     Connection,
     Problem,
@@ -586,6 +590,22 @@ def test_pozostale_funkcje_ida_za_przelaczeniem(
     assert before.film.state["status"] == "done"
     assert list(simulated.glob("koncert-*.mp4"))
     assert server.hub.film.state["status"] == "idle"
+
+
+def test_proba_na_opornikach_nie_udaje_grzybni(
+    first_setup: ExperimentConfig, tmp_path: Path
+) -> None:
+    cfg = Connection(port="COM3", stage="dry", mode="listen").configure(first_setup)
+    plate = SimulatedMycelium(cfg, seed=1)
+    described = plate.describe() | {"simulated": False}
+    with plate, SessionWriter(tmp_path / "proba", cfg, device=described) as writer:
+        ExperimentRunner(cfg, plate, writer, None).listen_only(300.0, chunk_s=60.0)
+    album = Album(None, tmp_path)
+    (row,) = album.entries()
+    assert (row["live"], row["state"]) == (False, "dry")
+    with pytest.raises(ValueError, match="nie ma żywej grzybni"):
+        album.track(row["id"])
+    assert "Próba bez grzybni" in Preferences(tmp_path / "proba").view()["sets"][0]["label"]
 
 
 def test_po_koncu_pomiaru_nie_ma_czego_przelaczac(first_setup: ExperimentConfig) -> None:

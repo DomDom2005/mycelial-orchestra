@@ -155,6 +155,23 @@ komputerze.
 
 <img src="docs/images/panel-phone.jpg" alt="Panel na telefonie" width="300">
 
+### Album dawnych sesji
+
+Kliknij „Album”, żeby zobaczyć wszystkie sesje z katalogu `data/`, od najnowszej.
+„Posłuchaj” odtwarza sesję, „Zapisz MP3” zapisuje ją do pliku. Album tylko czyta:
+niczego nie zmienia i nie dopisuje w katalogu sesji. Pokazuje też sesje przerwane
+(słychać to, co zdążyło się nagrać) i mówi, które są uszkodzone. Sesja, która
+właśnie trwa, będzie dostępna, gdy się skończy; w oknie programu posłuchasz jej od
+razu, bez ponownego uruchamiania.
+
+Słychać to, co grał panel: każde pudełko na swoim instrumencie, z głośnością zapisaną
+w tej sesji. Starsze sesje nie mają zapisanej orkiestry, więc gra w nich sama żywa
+grzybnia na domyślnych instrumentach. Czas płynie 30 razy szybciej. W czasie impulsów
+i przez minutę po nich słychać sam rytm, bo napięcie jest wtedy śladem elektroniki.
+Przerwy w zapisie są wycięte. Sesja, która trwałaby ponad 10 minut, gra odpowiednio
+szybciej, więc dwie doby nasłuchu też mieszczą się w 10 minutach. Przygotowanie tak
+długiego nagrania zajmuje około dziesięciu sekund.
+
 ### Orkiestra
 
 Każde pudełko gra na własnym instrumencie, w jego rejestrze i w jednej wspólnej
@@ -174,21 +191,6 @@ swój `orkiestra.json`, więc `myco sonify` zagra nagranie z ostatnimi ustawieni
 tej sesji. Sesja, której nikt nie słuchał, nie ma tego pliku i wtedy wszystkie
 pudełka grają tak samo głośno. `--channels killed1` pozwala usłyszeć pudełko, nawet
 jeśli było wyciszone.
-
-### Album dawnych sesji
-
-Kliknij „Album”, żeby zobaczyć wszystkie sesje z katalogu `data/`, od najnowszej.
-„Posłuchaj” odtwarza sesję, „Zapisz MP3” zapisuje ją do pliku. Album tylko czyta:
-niczego nie zmienia i nie dopisuje w katalogu sesji. Pokazuje też sesje przerwane
-(słychać to, co zdążyło się nagrać) i mówi, które są uszkodzone. Sesja, która
-właśnie trwa, będzie dostępna, gdy się skończy; w oknie programu posłuchasz jej od
-razu, bez ponownego uruchamiania.
-
-Muzyka pochodzi tylko z żywej grzybni, przyspieszonej 30 razy. W czasie impulsów
-i przez minutę po nich słychać sam rytm, bo napięcie jest wtedy śladem elektroniki.
-Przerwy w zapisie są wycięte. Sesja, która trwałaby ponad 10 minut, gra odpowiednio
-szybciej, więc dwie doby nasłuchu też mieszczą się w 10 minutach. Przygotowanie tak
-długiego nagrania zajmuje około dziesięciu sekund.
 
 ### Film z koncertu
 

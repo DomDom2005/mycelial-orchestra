@@ -69,22 +69,32 @@ PLAY = """(async () => {
 })(); 0"""
 
 
-def answer_save_dialog(path: Path) -> bool:
+def answer_save_dialog(path: Path) -> dict[str, object]:
     """Wpisz nazwe w systemowym oknie zapisu i nacisnij Zapisz."""
     user32 = ctypes.windll.user32
     kernel32 = ctypes.windll.kernel32
+    user32.GetDlgItem.restype = wintypes.HWND
     user32.SendMessageW.argtypes = [
         wintypes.HWND,
         wintypes.UINT,
         wintypes.WPARAM,
         wintypes.LPCWSTR,
     ]
+    # druga sygnatura tej samej funkcji: tu ostatni argument to bufor na odpowiedz
+    read = ctypes.WINFUNCTYPE(
+        ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_void_p
+    )(("SendMessageW", user32))
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
     def class_name(hwnd: int) -> str:
         name = ctypes.create_unicode_buffer(64)
         user32.GetClassNameW(hwnd, name, 64)
         return name.value
+
+    def text_of(hwnd: int) -> str:
+        text = ctypes.create_unicode_buffer(600)
+        read(hwnd, 0x000D, 600, ctypes.addressof(text))  # WM_GETTEXT
+        return text.value
 
     for _ in range(120):
         time.sleep(0.5)
@@ -110,10 +120,16 @@ def answer_save_dialog(path: Path) -> bool:
         user32.EnumChildWindows(dialogs[0], callback(child), 0)
         if not edits:
             continue
-        user32.SendMessageW(edits[0], 0x000C, 0, str(path))  # WM_SETTEXT
-        user32.PostMessageW(dialogs[0], 0x0111, 1, 0)  # WM_COMMAND, IDOK
-        return True
-    return False
+        texts = [text_of(hwnd) for hwnd in edits]
+        named = [h for h, text in zip(edits, texts, strict=True) if "Mycelial" in text]
+        name_box = (named or edits)[0]
+        user32.SendMessageW(name_box, 0x000C, 0, str(path))  # WM_SETTEXT
+        typed = text_of(name_box)
+        user32.PostMessageW(user32.GetDlgItem(dialogs[0], 1), 0x00F5, 0, 0)  # BM_CLICK, IDOK
+        time.sleep(3)
+        still_open = bool(user32.IsWindow(dialogs[0]))
+        return {"pola": texts, "wpisane": typed, "otwarte": still_open}
+    return {}
 
 
 def try_album(window: webview.Window, found: dict[str, object], target: Path) -> None:
@@ -124,6 +140,8 @@ def try_album(window: webview.Window, found: dict[str, object], target: Path) ->
         if target.exists() and target.stat().st_size > 10_000:
             break
     found["mp3"] = target.stat().st_size if target.exists() else 0
+    if not target.exists():
+        found["pobrane"] = [p.name for p in (Path.home() / "Downloads").glob("*")]
     answer = window.run_js("window.album || ''")
     found["album"] = answer if isinstance(answer, dict) else json.loads(answer or "{}")
 

@@ -105,7 +105,7 @@ async function load() {
   rows = new Map();
   body.replaceChildren(
     el("p", { className: "note" },
-      "Muzyka powstaje z napięcia żywej grzybni, przyspieszonego co najmniej 30 razy. Stuknięcia to rytm, który wtedy dostała."),
+      "Gra ta sama orkiestra, co w panelu, tylko co najmniej 30 razy szybciej. Stuknięcia to rytm, który dostała grzybnia."),
     sessions.length
       ? el("ul", {}, ...sessions.map(makeRow))
       : el("p", { className: "note" }, "Nie ma tu jeszcze żadnej sesji."));

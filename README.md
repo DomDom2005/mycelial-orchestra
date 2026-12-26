@@ -157,6 +157,23 @@ computer only.
 
 <img src="docs/images/panel-phone.jpg" alt="The panel on a phone" width="300">
 
+### Album of past sessions
+
+Click "Album" to see every session in the `data/` folder, newest first. "Posłuchaj"
+plays one, "Zapisz MP3" saves it to a file. The album only reads: it never changes
+or adds anything in a session's folder. It also shows sessions that were cut short
+(you hear what was recorded) and says which ones are damaged. The session that is
+being recorded becomes available when it ends; in the app window you can listen to
+it straight away, without restarting.
+
+You hear what the panel played: each box on its instrument, with the volumes saved
+in that session. Older sessions have no saved orchestra, so the living mycelium plays
+on the default instruments. Time runs 30 times faster. During the pulses
+and for a minute after them you hear the rhythm itself, because the voltage is then
+a trace of the electronics. Gaps in the recording are cut out. A session that would
+last over 10 minutes is sped up more, so two days of listening also fit in 10 minutes.
+Preparing such a long one takes about ten seconds.
+
 ### Orchestra
 
 Every box plays its own instrument, in its own register and in one shared key:
@@ -176,21 +193,6 @@ its own `orkiestra.json`, so `myco sonify` plays the recording with the last
 settings of that session. A session nobody listened to has no such file: then all
 boxes play equally loud. `--channels killed1` makes a box audible even if it was
 muted.
-
-### Album of past sessions
-
-Click "Album" to see every session in the `data/` folder, newest first. "Posłuchaj"
-plays one, "Zapisz MP3" saves it to a file. The album only reads: it never changes
-or adds anything in a session's folder. It also shows sessions that were cut short
-(you hear what was recorded) and says which ones are damaged. The session that is
-being recorded becomes available when it ends; in the app window you can listen to
-it straight away, without restarting.
-
-The music comes from the living mycelium only, sped up 30 times. During the pulses
-and for a minute after them you hear the rhythm itself, because the voltage is then
-a trace of the electronics. Gaps in the recording are cut out. A session that would
-last over 10 minutes is sped up more, so two days of listening also fit in 10 minutes.
-Preparing such a long one takes about ten seconds.
 
 ### Concert film
 

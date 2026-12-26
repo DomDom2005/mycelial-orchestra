@@ -55,8 +55,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev,app]"
       - name: Testy okna i panelu
-        run: pytest -q tests/test_app.py tests/test_panel.py
-      - name: Prawdziwe okno, MIDI i mikrofon
+        run: pytest -q tests/test_app.py tests/test_panel.py tests/test_album.py
+      - name: Prawdziwe okno, MIDI, mikrofon i album
         run: python tests/check_window.py
       - name: Skrot na pulpicie
         shell: pwsh

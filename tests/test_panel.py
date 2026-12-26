@@ -91,7 +91,9 @@ class _Events:
 
 
 # ----------------------------------------------------------------- serwer ---
-@pytest.mark.parametrize("path", ["/", "/panel.css", "/panel.js", "/colony.js"])
+@pytest.mark.parametrize(
+    "path", ["/", "/panel.css", "/panel.js", "/colony.js", "/album.js", "/album.css"]
+)
 def test_pliki_strony_sa_w_pakiecie(server: PanelServer, path: str) -> None:
     status, body = _get(server, path)
     assert status == 200

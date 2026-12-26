@@ -52,6 +52,7 @@ myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 | Instrumenty | `instruments.py`, `transcribe.py`, `phrase.py` | gitara z mikrofonu, pianino po MIDI, nuty → impulsy, tonacja i tempo |
 | Granie na żywo | `live.py` | odpowiedź w trakcie tur: głośnik, MIDI i nagranie |
 | Panel na żywo | `panel.py`, `web/` | wykresy, świecąca grzybnia i granie w przeglądarce, także w telefonie |
+| Album | `album.py` | dawne sesje: lista, odsłuch i MP3 |
 | Aplikacja | `app.py` | ten sam panel we własnym oknie, bez przeglądarki i terminala |
 | Strażnik | `guard.py`, `notify.py` | wykrywa awarie w trakcie zapisu i powiadamia telefon |
 | Grzybowe ucho | `ear.py` | zgaduje rytm z samej odpowiedzi, żywa grzybnia kontra kontrole |
@@ -152,6 +153,21 @@ komputerze.
 `--panel`. Wtedy tylko wyświetla, bo o rytmach decyduje program.
 
 <img src="docs/images/panel-phone.jpg" alt="Panel na telefonie" width="300">
+
+### Album dawnych sesji
+
+Kliknij „Album”, żeby zobaczyć wszystkie sesje z katalogu `data/`, od najnowszej.
+„Posłuchaj” odtwarza sesję, „Zapisz MP3” zapisuje ją do pliku. Album tylko czyta:
+niczego nie zmienia i nie dopisuje w katalogu sesji. Pokazuje też sesje przerwane
+(słychać to, co zdążyło się nagrać) i mówi, które są uszkodzone. Sesja, która
+właśnie trwa, będzie dostępna, gdy się skończy; w oknie programu posłuchasz jej od
+razu, bez ponownego uruchamiania.
+
+Muzyka pochodzi tylko z żywej grzybni, przyspieszonej 30 razy. W czasie impulsów
+i przez minutę po nich słychać sam rytm, bo napięcie jest wtedy śladem elektroniki.
+Przerwy w zapisie są wycięte. Sesja, która trwałaby ponad 10 minut, gra odpowiednio
+szybciej, więc dwie doby nasłuchu też mieszczą się w 10 minutach. Przygotowanie tak
+długiego nagrania zajmuje około dziesięciu sekund.
 
 ### Jako aplikacja
 
@@ -587,6 +603,7 @@ src/mycelial_orchestra/
     instruments.py            mikrofon, pianino MIDI, repertuar
     live.py                   granie na żywo: pytanie w terminalu, głośnik, MIDI
     panel.py, web/            panel na żywo: serwer i strona
+    album.py                  dawne sesje: lista, odsłuch, MP3
     app.py                    panel we własnym oknie, skrót na pulpicie
     guard.py                  wykrywanie awarii w trakcie zapisu
     notify.py                 powiadomienia na telefon (ntfy)

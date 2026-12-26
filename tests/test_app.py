@@ -28,6 +28,7 @@ class FakeWebview:
         self.pages: list[str] = []
         self.options: dict[str, Any] = {}
         self.loaded = threading.Event()
+        self.settings: dict[str, Any] = {}
 
     def create_window(self, title: str, **options: Any) -> FakeWebview:
         self.options = {"title": title, **options}

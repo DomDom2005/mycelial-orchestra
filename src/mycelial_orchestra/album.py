@@ -101,6 +101,10 @@ class Album:
             found += [p.parent for p in self.current.parent.glob("*/session.json")]
         return {hashlib.sha1(str(p).encode()).hexdigest()[:12]: p for p in found}
 
+    def folders(self) -> dict[str, Path]:
+        """Katalogi wszystkich sesji, takze uszkodzonych, pod tymi samymi nazwami co lista."""
+        return self._paths()
+
     def entries(self) -> list[dict[str, Any]]:
         """Opis kazdej sesji, od najnowszej. Uszkodzona tez jest na liscie."""
         with self._listing:
@@ -120,7 +124,7 @@ class Album:
             "turns": 0,
         }
         try:
-            row["created"] = _created(path).isoformat()
+            row["created"] = created_at(path).isoformat()
             meta = json.loads((path / "session.json").read_text(encoding="utf-8"))
             row["simulated"] = meta.get("device", {}).get("simulated")
             rate = float(meta["sample_rate_hz"])
@@ -150,7 +154,7 @@ class Album:
 
     def _signal(self, path: Path) -> _Signal:
         """Policz probki; wynik pamietamy, dopoki plik sie nie zmieni."""
-        stamp = _stamp(path)
+        stamp = file_stamp(path)
         known = self._signals.get(path)
         if known is None or known.stamp != stamp:
             known = self._signals[path] = _Signal(_count_recorded(path), stamp)
@@ -166,9 +170,9 @@ class Album:
             state = self._entry(key, path)["state"]
         if state not in ("done", "cut"):
             raise ValueError(_WHY_NOT[state])
-        created = _created(path).astimezone()
+        created = created_at(path).astimezone()
         name = f"Mycelial Orchestra {created:%Y-%m-%d %H.%M.%S}.mp3"
-        place = (key, _stamp(_signal_path(path)), _stamp(path / ORCHESTRA_FILE))
+        place = (key, file_stamp(_signal_path(path)), file_stamp(path / ORCHESTRA_FILE))
         with self._rendering:  # przegladarka pyta o to samo kilka razy naraz
             data = self._tracks.pop(place, None)
             if data is None:
@@ -223,7 +227,7 @@ def _signal_path(path: Path) -> Path:
     return plain if plain.exists() else path / "signal.csv.gz"
 
 
-def _stamp(path: Path) -> tuple[int, int]:
+def file_stamp(path: Path) -> tuple[int, int]:
     """Po tym poznajemy, ze plik sie zmienil; (0, 0), gdy go nie ma."""
     try:
         info = path.stat()
@@ -232,7 +236,7 @@ def _stamp(path: Path) -> tuple[int, int]:
     return info.st_mtime_ns, info.st_size
 
 
-def _created(path: Path) -> datetime:
+def created_at(path: Path) -> datetime:
     """Poczatek sesji; gdy metadane sa uszkodzone, data pliku."""
     meta_path = path / "session.json"
     try:

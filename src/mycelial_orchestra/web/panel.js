@@ -1,4 +1,5 @@
 import { Colony } from "/colony.js";
+import { concertMode } from "/concert.js";
 import { filmSection } from "/film.js";
 import { Orchestra } from "/orchestra.js";
 
@@ -62,7 +63,7 @@ async function command(path, data = {}, say = note) {
     });
     const body = await reply.json();
     if (!reply.ok) throw new Error(body.error);
-    return true;
+    return body;
   } catch (error) {
     say(`Nie udało się: ${error.message}`);
     return false;
@@ -81,6 +82,7 @@ const HANDLERS = {
     showLog();
     showEar();
     showFilm();
+    concert.hello();
     $("source").classList.remove("lost");
     $("source").textContent = S.finished
       ? "Pomiar zakończony"
@@ -98,7 +100,10 @@ const HANDLERS = {
       S.history.v.forEach((v) => v.splice(0, extra));
     }
     S.now = m.now;
-    for (const [i, mv] of m.pulses) colonies[i].pulse(mv);
+    for (const [i, mv] of m.pulses) {
+      colonies[i].pulse(mv);
+      concert.pulse(i, mv);
+    }
     showNow();
   },
   turn() { S.rhythm = null; },
@@ -109,6 +114,7 @@ const HANDLERS = {
     S.queue = m.queue;
     note("");
     showControls();
+    concert.rhythm(m.rhythm);
   },
   result(m) {
     S.turns.push(m.turn);
@@ -130,8 +136,15 @@ const HANDLERS = {
     showLog();
   },
   film(m) { S.film = m.film; showFilm(); },
-  orchestra(m) { orchestra.show(m.orchestra); },
-  notes(m) { playNotes(m.notes); },
+  orchestra(m) {
+    S.orchestra = m.orchestra;
+    orchestra.show(m.orchestra);
+  },
+  stage(m) { concert.stage(m.on); },
+  notes(m) {
+    playNotes(m.notes);
+    concert.notes(m.notes);
+  },
   reload() { events.close(); location.reload(); }, // program przeszedl do nowej sesji
   finished() {
     S.finished = true;
@@ -142,6 +155,7 @@ const HANDLERS = {
       (inApp ? " Aby zagrać jeszcze raz, zamknij okno i otwórz program ponownie." : "");
     showControls();
     showFilm();
+    concert.update();
   },
 };
 
@@ -705,6 +719,17 @@ $("draft-hear").onclick = async () => {
 const film = filmSection({ $, key, command, inApp, onPlay: () => { if (audio?.on) switchSound(false); } });
 const showFilm = () => film.show(S.film, S.finished);
 
+// ---------------------------------------------------------- tryb koncertowy ---
+const concert = concertMode({
+  $, el, key, command, inApp, still, tap, pattern,
+  state: () => S,
+  colonies: () => colonies,
+  remaining: () => clock(S.turn[S.now.phase] - phaseOffset()),
+  lost: connectionLost,
+  soundOn: () => { if (!audio?.on) switchSound(true); },
+  tapping: () => Boolean(tapping),
+});
+
 // ----------------------------------------------------------------- telefon ---
 fetch(`/phone.svg?k=${encodeURIComponent(key)}`).then((reply) => {
   if (!reply.ok || S?.finished || matchMedia("(pointer: coarse)").matches) return;
@@ -956,10 +981,11 @@ function frame(now) {
     followRhythm();
     showProgress();
   }
-  drawStage(now);
+  if (!concert.open) drawStage(now);
   if (now - slowAt > 120) {
     slowAt = now;
     measure();
+    if (concert.open) return; // panelu i tak nie widac
     charts.forEach(drawChart);
     showTip();
   }

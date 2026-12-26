@@ -53,6 +53,7 @@ myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 | Instrumenty | `instruments.py`, `transcribe.py`, `phrase.py` | gitara z mikrofonu, pianino po MIDI, nuty → impulsy, tonacja i tempo |
 | Granie na żywo | `live.py` | odpowiedź w trakcie tur: głośnik, MIDI i nagranie |
 | Panel na żywo | `panel.py`, `web/` | wykresy, świecąca grzybnia i granie w przeglądarce, także w telefonie |
+| Tryb koncertowy | `concert.py`, `web/mycelium.js`, `web/concert.js` | pełny ekran dla publiczności: grzybnia wyrosła z fraz wszystkich sesji |
 | Album | `album.py` | dawne sesje: lista, odsłuch i MP3 |
 | Aplikacja | `app.py` | ten sam panel we własnym oknie, bez przeglądarki i terminala |
 | Strażnik | `guard.py`, `notify.py` | wykrywa awarie w trakcie zapisu i powiadamia telefon |
@@ -211,6 +212,30 @@ tytułem napis „symulowana grzybnia”. Odpowiedź jest przyspieszona 30 razy 
 jest napisane na dole obrazu.
 
 `myco film data/nazwa-sesji` robi film z dowolnej wcześniejszej sesji.
+
+### Tryb koncertowy
+
+„Tryb koncertowy” wypełnia cały ekran telewizora albo projektora jedną cyfrową
+grzybnią. Z każdej zagranej przez Ciebie frazy wyrasta nowa gałąź, a z każdego
+uderzenia boczna strzępka, tym dłuższa, im głośniej grasz. Po otwarciu grzybnia
+odrasta ze wszystkich sesji w `data/`, od najstarszej, z datami na ekranie.
+
+<img src="docs/images/concert.jpg" alt="Tryb koncertowy: grzybnia wyrosła z fraz kilku sesji" width="720">
+
+**Kształt to pamięć Twojego grania, a nie pomiar.** Na żywo jest tylko światło:
+poświata i fale biorą się z napięcia żywych pudełek, a gałąź błyska przy każdej ich
+nucie, którą słychać. Z rytmów wybranych przez program nic nie wyrasta. Fraza zostaje
+na stałe, gdy jej tura dobiegnie końca. Sesje są tylko czytane, nigdy zmieniane, a
+uszkodzone są pomijane.
+
+- **Dwa ekrany** (w Windows tryb „Rozszerz”): w `myco app` koncert otwiera się w osobnym
+  oknie na drugim ekranie, a panel zostaje przy Tobie. „Zakończ koncert” w panelu go
+  zamyka.
+- **Jeden ekran albo obraz powielony:** koncert zasłania panel. Rusz myszą, żeby zobaczyć
+  przyciski: gitara, pianino, dźwięk. Spacja wystukuje rytm, Enter go wysyła, Esc
+  kończy. Grać można też z telefonu.
+- **W przeglądarce** (`myco panel`): najpierw przeciągnij jej okno na telewizor, potem
+  kliknij.
 
 ### Jako aplikacja
 
@@ -715,6 +740,7 @@ src/mycelial_orchestra/
     instruments.py            mikrofon, pianino MIDI, repertuar
     live.py                   granie na żywo: pytanie w terminalu, głośnik, MIDI
     panel.py, web/            panel na żywo: serwer i strona
+    concert.py                tryb koncertowy: frazy ze wszystkich sesji
     album.py                  dawne sesje: lista, odsłuch, MP3
     wizard.py                 kreator: znajdź płytkę, sprawdź elektrody, przejdź na żywo
     app.py                    panel we własnym oknie, skrót na pulpicie

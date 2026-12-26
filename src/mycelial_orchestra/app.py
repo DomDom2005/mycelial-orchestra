@@ -2,11 +2,13 @@
 
 Okno rysuje `pywebview`: w Windows to WebView2, czyli silnik Edge wbudowany w
 system. Strona jest ta sama, co w przegladarce, wiec telefon z kodem QR dziala
-bez zmian. Roznice sa trzy:
+bez zmian. Roznice sa cztery:
 
 * o pianino MIDI i mikrofon nie trzeba pytac: okno pokazuje tylko nasza strone,
   wiec dostaje na nie zgode od razu (Windows nadal moze zabronic mikrofonu),
 * zamkniecie okna konczy sesje i caly program,
+* tryb koncertowy zajmuje caly ekran, a gdy jest drugi (telewizor, projektor),
+  dostaje tam osobne okno i panel zostaje przy grajacym,
 * bledy, ktorych nie ma gdzie wypisac, trafiaja do okienka i do `app.log`.
 """
 
@@ -67,9 +69,14 @@ class AppWindow:
         self._lock = threading.Lock()
         self._closed = False
         self._result: int | BaseException = 0
+        self._webview: Any = None
+        self._stage_lock = threading.Lock()
+        self._fullscreen = False
+        self._concert: Any = None
 
     def run(self, webview: Any, *, confirm_close: bool = False) -> int:
         webview.settings["ALLOW_DOWNLOADS"] = True  # zapis MP3 z albumu: okno pyta, gdzie
+        self._webview = webview
         self._window = webview.create_window(
             TITLE,
             html=_page(TITLE, "Budzę grzybnię…"),
@@ -78,8 +85,12 @@ class AppWindow:
             min_size=(400, 600),
             background_color="#15141b",
             text_select=True,
+            # ta opcja jest dla okien bez ramki; tu na pelnym ekranie zostawia jasna obwodke
+            shadow=False,
             confirm_close=confirm_close,
         )
+        # program konczy sie dopiero, gdy znikna wszystkie okna
+        self._window.events.closed += self._main_closed
         _allow_instruments(self._is_ours)
         worker = threading.Thread(target=self._work, name="pomiar", daemon=True)
         with _icon_path() as icon:
@@ -112,6 +123,7 @@ class AppWindow:
         with self._lock:
             known = self._server is server
             self._server = server
+            server.stage = self.stage
             server.keep_open = True  # po zakonczeniu grania w oknie dalej dziala album
             if self._closed:
                 server.hub.leave()
@@ -120,6 +132,76 @@ class AppWindow:
                 self._window.confirm_close = not server.hub.simulated
                 return
         self._window.load_url(f"{server.url}&app=1")
+
+    # -- tryb koncertowy ---------------------------------------------------
+    def stage(self, on: bool) -> str:
+        """Zacznij albo skoncz koncert.
+
+        Zwraca `screen`, gdy koncert ma osobne okno na drugim ekranie, albo
+        `window`, gdy gra w tym samym oknie co panel.
+        """
+        with self._stage_lock:
+            if self._concert is not None:
+                if not on:
+                    self._concert.destroy()  # reszte zrobi `_concert_closed`
+                return "screen"
+            if on and not self._fullscreen and (screen := self._other_screen()) is not None:
+                self._open_concert(screen)
+                return "screen"
+            if on != self._fullscreen:
+                self._window.toggle_fullscreen()
+                self._fullscreen = on
+            return "window"
+
+    def _scale(self) -> float:
+        """Ile pikseli ekranu ma jednostka, w ktorej `pywebview` podaje polozenie okna."""
+        return float(getattr(self._window.native, "_scale", 1.0)) or 1.0
+
+    def _other_screen(self) -> Any:
+        """Najwiekszy ekran, na ktorym nie ma panelu; None, gdy jest tylko jeden."""
+        scale, window = self._scale(), self._window
+        x = (window.x + window.width / 2) * scale
+        y = (window.y + window.height / 2) * scale
+        others = [
+            s
+            for s in self._webview.screens
+            if not (s.x <= x < s.x + s.width and s.y <= y < s.y + s.height)
+        ]
+        if len(others) == len(self._webview.screens):  # okno wystaje poza ekrany: nie zgadujemy
+            return None
+        return max(others, key=lambda s: s.width * s.height, default=None)
+
+    def _open_concert(self, screen: Any) -> None:
+        assert self._server is not None
+        scale = self._scale()
+        concert = self._webview.create_window(
+            f"{TITLE}: koncert",
+            url=f"{self._server.url}&app=1&concert=1",
+            # pelny ekran wypelnia ten monitor, na ktorym okno sie pojawi, wiec
+            # male okno blisko jego rogu na pewno nie wystaje na sasiedni
+            x=int((screen.x + 40) / scale) + 1,
+            y=int((screen.y + 40) / scale) + 1,
+            width=640,
+            height=400,
+            fullscreen=True,
+            background_color="#0d0c12",
+        )
+        concert.events.closed += lambda: self._concert_closed(concert)
+        self._concert = concert
+        self._server.hub.set_stage(True)
+
+    def _concert_closed(self, concert: Any) -> None:
+        with self._stage_lock:
+            if self._concert is not concert:
+                return
+            self._concert = None
+        if self._server is not None:
+            self._server.hub.set_stage(False)
+
+    def _main_closed(self) -> None:
+        with self._stage_lock:
+            if self._concert is not None:
+                self._concert.destroy()
 
     def _work(self) -> None:
         try:

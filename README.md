@@ -57,6 +57,7 @@ The program's messages, the reports and the files in `docs/` are in Polish.
 | Live playing | `live.py` | the answer during turns: speaker, MIDI and recording |
 | Live panel | `panel.py`, `web/` | charts, glowing mycelium and playing in the browser, also on a phone |
 | Album | `album.py` | past sessions: list, listening and MP3 |
+| Concert mode | `concert.py`, `web/mycelium.js`, `web/concert.js` | full screen for an audience: a colony grown from every phrase of every session |
 | App | `app.py` | the same panel in its own window, without a browser or a terminal |
 | Guard | `guard.py`, `notify.py` | detects faults during a recording and notifies your phone |
 | Fungal ear | `ear.py` | guesses the rhythm from the response alone, living mycelium against controls |
@@ -213,6 +214,29 @@ simulator says "symulowana grzybnia" under the title. The answer is sped up 30 t
 which is written at the bottom of the picture.
 
 `myco film data/session-name` makes a film from any earlier session.
+
+### Concert mode
+
+"Tryb koncertowy" fills the whole screen of a TV or a projector with one digital
+mycelium. Every phrase you play grows a new branch: each stroke becomes a side
+thread, longer when you played louder. When concert mode opens, the colony grows
+back from every session in `data/`, oldest first, with the dates on the screen.
+
+<img src="docs/images/concert.jpg" alt="Concert mode: a colony grown from the phrases of several sessions" width="720">
+
+**The shape is a memory of your playing, not a measurement.** Only the light is live:
+the glow and the waves come from the voltage of the living boxes, and a branch
+flashes with each of their notes you can hear. Rhythms chosen by the program grow
+nothing. A phrase stays for good once its turn is finished. Sessions are only read,
+never changed; damaged ones are skipped.
+
+- **Two screens** (Windows display mode "Extend"): in `myco app` the concert opens in
+  its own window on the other screen and the panel stays with you. "Zakończ koncert"
+  in the panel closes it.
+- **One screen, or a mirrored one:** the concert covers the panel. Move the mouse to
+  see the buttons: guitar, piano, sound. Space taps a rhythm, Enter sends it, Esc
+  leaves. You can also play from a phone.
+- **In a browser** (`myco panel`): drag the browser window to the TV first, then click.
 
 ### As an app
 
@@ -728,6 +752,7 @@ src/mycelial_orchestra/
     live.py                   live playing: input in the terminal, speaker, MIDI
     panel.py, web/            live panel: server and page
     album.py                  past sessions: list, listening, MP3
+    concert.py                concert mode: phrases of all sessions
     wizard.py                 wizard: find the board, check electrodes, go live
     app.py                    the panel in its own window, desktop shortcut
     guard.py                  detecting faults during a recording

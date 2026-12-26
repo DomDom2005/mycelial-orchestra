@@ -55,6 +55,7 @@ myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 | Aplikacja | `app.py` | ten sam panel we własnym oknie, bez przeglądarki i terminala |
 | Strażnik | `guard.py`, `notify.py` | wykrywa awarie w trakcie zapisu i powiadamia telefon |
 | Grzybowe ucho | `ear.py` | zgaduje rytm z samej odpowiedzi, żywa grzybnia kontra kontrole |
+| Orkiestra | `orchestra.py` | instrument i głośność każdego pudełka |
 | Sonifikacja | `sonify.py` | sygnał → MIDI i WAV, bez zewnętrznego syntezatora |
 | AI | `ai/` | regresja bayesowska na cechach rytmu, Thompson albo UCB |
 | Przebieg | `experiment.py` | pętla tur, bezpieczeństwo, nauka w locie |
@@ -153,6 +154,26 @@ komputerze.
 
 <img src="docs/images/panel-phone.jpg" alt="Panel na telefonie" width="300">
 
+### Orkiestra
+
+Każde pudełko gra na własnym instrumencie, w jego rejestrze i w jednej wspólnej
+tonacji: żywe próbki to bas, smyczki, dzwonki i flet, a dalej harfa, organy,
+marimba i klarnet. W części „Orkiestra" wybierasz pudełku inny instrument i
+ustawiasz głośność, a ▶ gra krótką próbkę. Kropka przy nazwie zapala się, gdy to
+pudełko słychać. To zmienia tylko dźwięk, nigdy pomiar ani AI.
+
+Pudełka kontrolne są na początku wyciszone, więc domyślnie słychać samą żywą
+grzybnię. Podgłośnij je, żeby porównać. **Nie oceniaj na ucho, kto żyje:**
+wysokość i głośność nut zależą od wahań w samym pudełku, więc cichy szum
+elektryczny z kontroli też zamienia się w nuty.
+
+Ustawienia są wspólne dla wszystkich otwartych stron i zostają na następną sesję
+(w pliku `.mycelial-orchestra/orkiestra.json` w katalogu domowym). Katalog sesji ma
+swój `orkiestra.json`, więc `myco sonify` zagra nagranie z ostatnimi ustawieniami
+tej sesji. Sesja, której nikt nie słuchał, nie ma tego pliku i wtedy wszystkie
+pudełka grają tak samo głośno. `--channels killed1` pozwala usłyszeć pudełko, nawet
+jeśli było wyciszone.
+
 ### Jako aplikacja
 
 ```bash
@@ -211,8 +232,8 @@ nigdy przekroczyć napięcia i długości z konfiguracji.
 
 **Odpowiedź.** Grzybnia reaguje w minutach, więc gracie na zmianę. Po fazie
 słuchania słychać Twoją frazę, a po niej odpowiedź przyspieszoną 30 razy, w tej
-samej tonacji, rejestrze i tempie. Tonację i skalę wybiera program na podstawie
-Twojej gry. Od napięcia grzybni zależy, który dźwięk skali zabrzmi, kiedy i jak
+samej tonacji i tempie, każde pudełko w rejestrze swojego instrumentu. Tonację i
+skalę wybiera program na podstawie Twojej gry. Od napięcia grzybni zależy, który dźwięk skali zabrzmi, kiedy i jak
 głośno.
 
 **Twój repertuar.** Każda wysłana fraza zapisuje się w katalogu `frazy/` sesji i
@@ -592,6 +613,7 @@ src/mycelial_orchestra/
     notify.py                 powiadomienia na telefon (ntfy)
     ear.py                    zgadywanie rytmu z odpowiedzi
     listeners.py              jak dźwięk, panel, strażnik i ucho podłączają się do pomiaru
+    orchestra.py              instrumenty i głośności pudełek
     sonify.py                 MIDI i WAV
     experiment.py             pętla tur
     report.py                 raport z kryteriami sukcesu

@@ -368,7 +368,8 @@ def test_odpowiedz_brzmi_w_tonacji_i_tempie_frazy() -> None:
     assert [n.midi_note for n in mine] == [n.midi_note for n in phrase.notes]
     assert fungus and min(n.t_s for n in fungus) >= phrase.duration_s
     sound = phrase.sonify_config(cfg.sonify, 32)
-    assert {n.midi_note for n in fungus} <= set(scale_notes("pentatonic_minor", sound.root_midi))
+    in_key = {m % 12 for m in scale_notes("pentatonic_minor", sound.root_midi)}
+    assert {n.midi_note % 12 for n in fungus} <= in_key  # kazdy instrument w swoim rejestrze
     assert sound.root_midi % 12 == 10
     half_beat = 30.0 / sound.tempo_bpm
     start = min(n.t_s for n in fungus)

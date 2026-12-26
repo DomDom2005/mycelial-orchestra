@@ -566,11 +566,11 @@ def _verdict(s: _State) -> dict[str, str]:
     best = [p for p in s.phrases if p["stands"] > 0]
     worst = [p for p in s.phrases if p["stands"] < 0]
     if best:
-        verb = "działa" if len(best) == 1 else "działają"
+        verb, them = ("działa", "nią") if len(best) == 1 else ("działają", "nie")
         return _say(
             "yes",
             f"Najmocniej {verb} {_quoted(best)}",
-            f"{s.who} reaguje na {'nią' if len(best) == 1 else 'nie'} wyraźnie mocniej niż na pozostałe frazy, "
+            f"{s.who} reaguje na {them} wyraźnie mocniej niż na pozostałe frazy, "
             "a kontrole tego nie pokazują.",
         )
     if worst:

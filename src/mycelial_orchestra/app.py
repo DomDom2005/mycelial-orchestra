@@ -182,6 +182,7 @@ class AppWindow:
             width=640,
             height=400,
             fullscreen=True,
+            shadow=False,  # z cieniem Windows zostawia jasna ramke wokol ekranu
             background_color="#0d0c12",
         )
         concert.events.closed += lambda: self._concert_closed(concert)

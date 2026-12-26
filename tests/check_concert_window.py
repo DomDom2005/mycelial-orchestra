@@ -58,6 +58,16 @@ def real_escape() -> None:
         ctypes.windll.user32.keybd_event(0x1B, 0, flags, 0)
 
 
+def picture(path: Path) -> bool:
+    """Zapisz zdjecie ekranu; True, gdy koncert siega samych brzegow, bez jasnej ramki."""
+    image = ImageGrab.grab()
+    image.save(path)
+    image = image.convert("L")
+    w, h = image.size
+    edges = ((0, 0, w, 1), (0, h - 1, w, h), (0, 0, 1, h), (w - 1, 0, w, h))
+    return all(image.crop(edge).getextrema()[1] < 60 for edge in edges)
+
+
 def check(found: dict[str, Any], pictures: Path) -> None:
     panel = None
     try:
@@ -72,7 +82,7 @@ def check(found: dict[str, Any], pictures: Path) -> None:
         found["pelny_ekran"] = wait(lambda: look(panel)["caly"] and look(panel)["koncert"])
         time.sleep(5)
         found["w_koncercie"] = look(panel)
-        ImageGrab.grab().save(pictures / "jeden-ekran.png")
+        found["bez_ramki"] = picture(pictures / "jeden-ekran.png")
         real_escape()
         found["esc_konczy"] = wait(lambda: not look(panel)["koncert"])
         found["okno_wraca"] = wait(lambda: look(panel)["okno"][:2] == size)
@@ -91,7 +101,7 @@ def check(found: dict[str, Any], pictures: Path) -> None:
             )
             if step == "drugi_ekran":
                 time.sleep(4)
-                ImageGrab.grab().save(pictures / "drugi-ekran.png")
+                found["drugi_bez_ramki"] = picture(pictures / "drugi-ekran.png")
                 concert.run_js(PRESS_ESC)
                 found["koncert_znika"] = wait(lambda: len(webview.windows) == 1) and wait(
                     lambda: look(panel)["guzik"] == "Tryb koncertowy"
@@ -113,5 +123,6 @@ if __name__ == "__main__":
         code = main(["app", "--simulate", "--local", "--panel-port", "0", "--out", out])
     found["okna_na_koncu"] = len(webview.windows)
     print(json.dumps(found | {"kod": code}, indent=2, ensure_ascii=True))
-    steps = ("pelny_ekran", "esc_konczy", "okno_wraca", "drugi_ekran", "koncert_znika", "drugi_raz")
+    steps = ("pelny_ekran", "bez_ramki", "esc_konczy", "okno_wraca")
+    steps += ("drugi_ekran", "drugi_bez_ramki", "koncert_znika", "drugi_raz")
     sys.exit(not (code == 0 and not webview.windows and all(found.get(s) for s in steps)))

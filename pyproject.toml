@@ -16,6 +16,7 @@ dependencies = [
     "segno>=1.6",
     "av>=16",
     "pillow>=11",
+    "lameenc>=1.8",
 ]
 
 [project.optional-dependencies]

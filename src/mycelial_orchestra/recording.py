@@ -19,6 +19,7 @@ import gzip
 import json
 import platform
 import time
+import zlib
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
@@ -374,15 +375,7 @@ def load_session(path: str | Path) -> Session:
     if not signal_path.exists():
         raise FileNotFoundError(f"{path} nie ma pliku signal.csv ani signal.csv.gz")
 
-    opener = gzip.open if signal_path.suffix == ".gz" else open
-    with opener(signal_path, "rt", encoding="utf-8", newline="") as fh:  # type: ignore[operator]
-        # sesja moze wlasnie trwac: wiersz bez konca linii jest zapisany do polowy
-        reader = csv.reader(line for line in fh if line.endswith("\n"))
-        header = next(reader)
-        rows = [row for row in reader if row]
-    if rows and len(rows[-1]) != len(header):
-        rows.pop()  # sesja urwana w polowie zapisu wiersza
-
+    header, rows = _read_signal(signal_path)
     channel_names = tuple(h[3:] for h in header[3:])
     if not rows:
         times = np.zeros(0)
@@ -414,6 +407,25 @@ def load_session(path: str | Path) -> Session:
         turns=turns,
         events=events,
     )
+
+
+def _read_signal(path: Path) -> tuple[list[str], list[list[str]]]:
+    """Naglowek i wiersze sygnalu, bez konca urwanego w polowie zapisu."""
+    opener = gzip.open if path.suffix == ".gz" else open
+    header: list[str] = []
+    rows: list[list[str]] = []
+    with opener(path, "rt", encoding="utf-8", newline="") as fh:  # type: ignore[operator]
+        # sesja moze wlasnie trwac: wiersz bez konca linii jest zapisany do polowy
+        reader = csv.reader(line for line in fh if line.endswith("\n"))
+        try:
+            header = next(reader, [])
+            rows.extend(row for row in reader if row)
+        except (EOFError, zlib.error):
+            pass  # niedomkniety plik .gz: zostaje to, co zdazylo sie zapisac
+    # po zaniku zasilania Windows potrafi zostawic na koncu pliku same zera
+    if rows and (len(rows[-1]) != len(header) or "\0" in rows[-1][-1]):
+        rows.pop()
+    return header, rows
 
 
 def _read_lines(path: Path) -> Iterator[str]:

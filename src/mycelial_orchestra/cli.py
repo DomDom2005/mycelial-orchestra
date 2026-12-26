@@ -41,6 +41,7 @@ import numpy as np
 from . import analysis, drift, film, report, sonify
 from . import app as desktop
 from .ai.selector import RhythmSelector
+from .album import Album
 from .config import TAP_SLOTS, ExperimentConfig, default_config, load_config
 from .devices.base import Device
 from .devices.esp32 import ESP32Device
@@ -242,7 +243,9 @@ def _measurement(
             guard.handlers.append(hub.on_alert)
             listeners.append(hub)
             outputs.append(PanelSound(hub))
-            server = stack.enter_context(PanelServer(hub, port=args.panel_port, lan=not args.local))
+            server = stack.enter_context(
+                PanelServer(hub, port=args.panel_port, lan=not args.local, album=Album(out))
+            )
             _announce_panel(server, open_browser=not args.no_browser)
             if on_panel is not None:
                 on_panel(server)

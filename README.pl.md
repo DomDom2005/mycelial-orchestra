@@ -52,6 +52,7 @@ myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 | Instrumenty | `instruments.py`, `transcribe.py`, `phrase.py` | gitara z mikrofonu, pianino po MIDI, nuty → impulsy, tonacja i tempo |
 | Granie na żywo | `live.py` | odpowiedź w trakcie tur: głośnik, MIDI i nagranie |
 | Panel na żywo | `panel.py`, `web/` | wykresy, świecąca grzybnia i granie w przeglądarce, także w telefonie |
+| Album | `album.py` | dawne sesje: lista, odsłuch i MP3 |
 | Aplikacja | `app.py` | ten sam panel we własnym oknie, bez przeglądarki i terminala |
 | Strażnik | `guard.py`, `notify.py` | wykrywa awarie w trakcie zapisu i powiadamia telefon |
 | Grzybowe ucho | `ear.py` | zgaduje rytm z samej odpowiedzi, żywa grzybnia kontra kontrole |
@@ -173,6 +174,39 @@ swój `orkiestra.json`, więc `myco sonify` zagra nagranie z ostatnimi ustawieni
 tej sesji. Sesja, której nikt nie słuchał, nie ma tego pliku i wtedy wszystkie
 pudełka grają tak samo głośno. `--channels killed1` pozwala usłyszeć pudełko, nawet
 jeśli było wyciszone.
+
+### Album dawnych sesji
+
+Kliknij „Album”, żeby zobaczyć wszystkie sesje z katalogu `data/`, od najnowszej.
+„Posłuchaj” odtwarza sesję, „Zapisz MP3” zapisuje ją do pliku. Album tylko czyta:
+niczego nie zmienia i nie dopisuje w katalogu sesji. Pokazuje też sesje przerwane
+(słychać to, co zdążyło się nagrać) i mówi, które są uszkodzone. Sesja, która
+właśnie trwa, będzie dostępna, gdy się skończy; w oknie programu posłuchasz jej od
+razu, bez ponownego uruchamiania.
+
+Muzyka pochodzi tylko z żywej grzybni, przyspieszonej 30 razy. W czasie impulsów
+i przez minutę po nich słychać sam rytm, bo napięcie jest wtedy śladem elektroniki.
+Przerwy w zapisie są wycięte. Sesja, która trwałaby ponad 10 minut, gra odpowiednio
+szybciej, więc dwie doby nasłuchu też mieszczą się w 10 minutach. Przygotowanie tak
+długiego nagrania zajmuje około dziesięciu sekund.
+
+### Film z koncertu
+
+„Zrób film” w części „Film z koncertu” robi pionowy plik MP4 (H.264 i AAC, czyli
+formaty, które odtwarza każdy telefon) ze świecącą grzybnią i jej muzyką. Guzik
+działa, gdy grzybnia odpowie na pierwszy rytm. Film trwa do około 75 sekund: program
+wybiera najmocniejsze odpowiedzi, a najpierw tury zagrane przez człowieka. Gotowy film
+obejrzysz od razu w panelu. „Zapisz film” zapisuje kopię, także na telefonie z otwartym
+panelem, a „Pokaż plik w folderze” otwiera katalog sesji.
+
+<img src="docs/images/film.jpg" alt="Klatka z filmu" width="240">
+
+Obraz i dźwięk powstają z tej samej listy nut, więc pudełko rozbłyska w chwili, gdy
+zaczyna się jego nuta. Gra orkiestra ustawiona w tej sesji. Film z symulatora ma pod
+tytułem napis „symulowana grzybnia”. Odpowiedź jest przyspieszona 30 razy i to też
+jest napisane na dole obrazu.
+
+`myco film data/nazwa-sesji` robi film z dowolnej wcześniejszej sesji.
 
 ### Jako aplikacja
 
@@ -608,6 +642,7 @@ src/mycelial_orchestra/
     instruments.py            mikrofon, pianino MIDI, repertuar
     live.py                   granie na żywo: pytanie w terminalu, głośnik, MIDI
     panel.py, web/            panel na żywo: serwer i strona
+    album.py                  dawne sesje: lista, odsłuch, MP3
     app.py                    panel we własnym oknie, skrót na pulpicie
     guard.py                  wykrywanie awarii w trakcie zapisu
     notify.py                 powiadomienia na telefon (ntfy)

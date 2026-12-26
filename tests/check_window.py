@@ -1,22 +1,26 @@
 """Sprawdzenie prawdziwego okna: `python tests/check_window.py` (Windows).
 
 Otwiera `myco app` na symulatorze, pyta strone w oknie o MIDI i mikrofon, zamyka
-okno i sprawdza, czy sesja jest zapisana. Mikrofon jest wlaczony na ulamek
+okno i sprawdza, czy sesja jest zapisana. Po drodze odtwarza w oknie dawna sesje
+z albumu i zapisuje ja do MP3 przez systemowe okienko zapisu. Mikrofon jest wlaczony na ulamek
 sekundy i niczego nie nagrywa. Uruchamia to CI; pytest omija ten plik.
 """
 
 from __future__ import annotations
 
+import ctypes
 import json
 import sys
 import tempfile
 import threading
 import time
+from ctypes import wintypes
 from pathlib import Path
 
 import webview
 
 from mycelial_orchestra.cli import main
+from mycelial_orchestra.experiment import simulate_experiment
 from mycelial_orchestra.recording import load_session
 
 # strona zabrania eval(), wiec zamiast evaluate_js: polecenie i osobno odczyt
@@ -40,7 +44,91 @@ ASK = """(async () => {
 })(); 0"""
 
 
-def ask_page(found: dict[str, object]) -> None:
+# w chmurze nikt nie klika, a bez klikniecia wolno grac tylko z wyciszonym dzwiekiem
+PLAY = """(async () => {
+  const wait = async (f) => {
+    for (let i = 0; i < 150; i++) {
+      if (f()) return true;
+      await new Promise((done) => setTimeout(done, 200));
+    }
+    return false;
+  };
+  const button = (text) => [...document.querySelectorAll(".album-actions button")]
+    .find((b) => b.textContent === text && !b.disabled);
+  const audio = document.querySelector("#album audio");
+  audio.muted = true;
+  document.getElementById("album-open").click();
+  await wait(() => button("Posłuchaj"));
+  button("Posłuchaj").click();
+  const played = await wait(() => audio.currentTime > 1);
+  const seconds = audio.duration;
+  audio.pause();
+  await wait(() => button("Zapisz MP3"));
+  button("Zapisz MP3").click();
+  window.album = JSON.stringify({ gra: played, sekundy: seconds });
+})(); 0"""
+
+
+def answer_save_dialog(path: Path) -> bool:
+    """Wpisz nazwe w systemowym oknie zapisu i nacisnij Zapisz."""
+    user32 = ctypes.windll.user32
+    kernel32 = ctypes.windll.kernel32
+    user32.SendMessageW.argtypes = [
+        wintypes.HWND,
+        wintypes.UINT,
+        wintypes.WPARAM,
+        wintypes.LPCWSTR,
+    ]
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+
+    def class_name(hwnd: int) -> str:
+        name = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(hwnd, name, 64)
+        return name.value
+
+    for _ in range(120):
+        time.sleep(0.5)
+        dialogs: list[int] = []
+        edits: list[int] = []
+
+        def top(hwnd: int, _: int, dialogs: list[int] = dialogs) -> bool:
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value == kernel32.GetCurrentProcessId() and class_name(hwnd) == "#32770":
+                dialogs.append(hwnd)
+            return True
+
+        def child(hwnd: int, _: int, edits: list[int] = edits) -> bool:
+            if class_name(hwnd) == "Edit" and user32.IsWindowVisible(hwnd):
+                edits.append(hwnd)
+            return True
+
+        user32.EnumWindows(callback(top), 0)
+        if not dialogs:
+            continue
+        time.sleep(2)  # okienko dopiero sie rysuje
+        user32.EnumChildWindows(dialogs[0], callback(child), 0)
+        if not edits:
+            continue
+        user32.SendMessageW(edits[0], 0x000C, 0, str(path))  # WM_SETTEXT
+        user32.PostMessageW(dialogs[0], 0x0111, 1, 0)  # WM_COMMAND, IDOK
+        return True
+    return False
+
+
+def try_album(window: webview.Window, found: dict[str, object], target: Path) -> None:
+    window.run_js(PLAY)
+    found["okienko"] = answer_save_dialog(target)
+    for _ in range(40):
+        time.sleep(0.5)
+        if target.exists() and target.stat().st_size > 10_000:
+            break
+    found["mp3"] = target.stat().st_size if target.exists() else 0
+    answer = window.run_js("window.album || ''")
+    found["album"] = answer if isinstance(answer, dict) else json.loads(answer or "{}")
+
+
+def ask_page(found: dict[str, object], target: Path) -> None:
     window = None
     try:
         for _ in range(300):
@@ -55,6 +143,7 @@ def ask_page(found: dict[str, object]) -> None:
             if answer := window.run_js("window.checked || ''"):
                 found.update(answer if isinstance(answer, dict) else json.loads(answer))
                 break
+        try_album(window, found, target)
     finally:
         found["silnik"] = webview.renderer
         if window:
@@ -65,7 +154,9 @@ if __name__ == "__main__":
     found: dict[str, object] = {}
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "sesja"
-        asker = threading.Thread(target=ask_page, args=(found,), daemon=True)
+        target = Path(tmp) / "z albumu.mp3"
+        simulate_experiment(Path(tmp) / "dawna", turns_per_day=2, days=1)
+        asker = threading.Thread(target=ask_page, args=(found, target), daemon=True)
         asker.start()
         code = main(["app", "--simulate", "--local", "--panel-port", "0", "--out", str(out)])
         saved = "runner_summary" in load_session(out).meta
@@ -75,6 +166,8 @@ if __name__ == "__main__":
         not (
             code == 0
             and saved
+            and found.get("mp3")
+            and found["album"].get("gra")
             and found.get("midi") == "tak"
             and found.get("mikrofon") in ("tak", "NotFoundError")
         )

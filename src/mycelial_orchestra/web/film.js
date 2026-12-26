@@ -28,7 +28,7 @@ export function filmSection({ $, key, command, inApp, onPlay }) {
     $("film-make").disabled = !film.ready;
     $("film-make").textContent = done ? "Zrób nowy film" : "Zrób film";
     $("film-show").hidden = !done || !local;
-    $("film-save").hidden = !done || inApp;
+    $("film-save").hidden = !done;
     video.hidden = !done;
     if (done && loaded !== film.name) {
       loaded = film.name;

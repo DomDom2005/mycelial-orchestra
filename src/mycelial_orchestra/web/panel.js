@@ -134,7 +134,7 @@ const HANDLERS = {
   notes(m) { playNotes(m.notes); },
   finished() {
     S.finished = true;
-    events.close();
+    if (!inApp) events.close(); // okno programu dziala dalej i czeka na film
     $("source").textContent = "Pomiar zakończony";
     $("phase").textContent = "Koniec";
     $("remaining").textContent = "Wykresy zostają na ekranie, dane są zapisane na dysku." +

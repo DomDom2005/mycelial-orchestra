@@ -33,10 +33,11 @@ from scipy import ndimage
 
 from .devices.base import Block
 from .live import LivePlayer
+from .orchestra import INSTRUMENTS, Orchestra
 from .phrase import load_repertoire
 from .recording import Session, TurnRecord, load_session
 from .rhythms import Rhythm
-from .sonify import Note, render_wav, session_to_notes
+from .sonify import Note, concert_notes, render_wav
 
 WIDTH, HEIGHT, FPS = 1080, 1920, 30
 #: Dluzszego filmu nikt nie obejrzy do konca; jedna tura miesci sie zawsze.
@@ -105,8 +106,9 @@ def _turn_notes(session: Session, turn: TurnRecord, rhythm: Rhythm) -> list[Note
         return []
     out = _Capture()
     block = Block(samples=samples, t0_s=float(times[0]), sample_rate_hz=session.sample_rate_hz)
-    LivePlayer(session.config, [out]).on_response(block, rhythm)
-    return [n for n in out.notes if getattr(n, "gain", 1.0) > 0]
+    orchestra = Orchestra.as_heard(session)
+    LivePlayer(session.config, [out], orchestra=orchestra).on_response(block, rhythm)
+    return [n for n in out.notes if n.gain > 0]
 
 
 def _rhythm_of(turn: TurnRecord, phrases: dict[str, Rhythm]) -> Rhythm:
@@ -200,7 +202,9 @@ def _listening_film(session: Session, max_s: float) -> tuple[Scene, ...]:
     ]
     if not alive:
         raise ValueError("w tej sesji nie ma sygnału żywej grzybni, więc nie ma kto zagrać")
-    notes = [n for n in session_to_notes(session, channels=alive) if getattr(n, "gain", 1.0) > 0]
+    notes = [n for n in concert_notes(session) if n.gain > 0]
+    if not notes:
+        raise ValueError("wszystkie pudełka są wyciszone: podgłośnij któreś w części Orkiestra")
     last = max(n.t_s for n in notes)
     starts = np.arange(0.0, max(last - max_s, 0.0) + 1.0, 5.0)
     times = np.array([n.t_s for n in notes])
@@ -425,7 +429,9 @@ class _Painter:
             notes = [n for s in scenes for n in s.answer if n.source == channel.name]
             box = _Box(i + 1, radius, notes)
             self.boxes.append((int(x - box.size / 2), int(y - box.size / 2), box))
-            self._write(pen, (x, y + radius + 24), channel.name, _font(32), MUTED)
+            sound = INSTRUMENTS.get(notes[0].instrument) if notes else None
+            label = f"{channel.name}: {sound.label}" if sound else channel.name
+            self._write(pen, (x, y + radius + 24), label, _font(32), MUTED)
         self.still = np.asarray(image).copy()
         self._scene: Scene | None = None
 

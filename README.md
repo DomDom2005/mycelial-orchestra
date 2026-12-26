@@ -55,6 +55,7 @@ The program's messages, the reports and the files in `docs/` are in Polish.
 | Instruments | `instruments.py`, `transcribe.py`, `phrase.py` | guitar from a microphone, piano over MIDI, notes → pulses, key and tempo |
 | Live playing | `live.py` | the answer during turns: speaker, MIDI and recording |
 | Live panel | `panel.py`, `web/` | charts, glowing mycelium and playing in the browser, also on a phone |
+| Album | `album.py` | past sessions: list, listening and MP3 |
 | App | `app.py` | the same panel in its own window, without a browser or a terminal |
 | Guard | `guard.py`, `notify.py` | detects faults during a recording and notifies your phone |
 | Fungal ear | `ear.py` | guesses the rhythm from the response alone, living mycelium against controls |
@@ -175,6 +176,39 @@ its own `orkiestra.json`, so `myco sonify` plays the recording with the last
 settings of that session. A session nobody listened to has no such file: then all
 boxes play equally loud. `--channels killed1` makes a box audible even if it was
 muted.
+
+### Album of past sessions
+
+Click "Album" to see every session in the `data/` folder, newest first. "Posłuchaj"
+plays one, "Zapisz MP3" saves it to a file. The album only reads: it never changes
+or adds anything in a session's folder. It also shows sessions that were cut short
+(you hear what was recorded) and says which ones are damaged. The session that is
+being recorded becomes available when it ends; in the app window you can listen to
+it straight away, without restarting.
+
+The music comes from the living mycelium only, sped up 30 times. During the pulses
+and for a minute after them you hear the rhythm itself, because the voltage is then
+a trace of the electronics. Gaps in the recording are cut out. A session that would
+last over 10 minutes is sped up more, so two days of listening also fit in 10 minutes.
+Preparing such a long one takes about ten seconds.
+
+### Concert film
+
+"Zrób film" in the "Film z koncertu" section makes a vertical MP4 (H.264 and AAC,
+the formats every phone plays) with the glowing mycelium and its music. The button
+works once the mycelium has answered the first rhythm. The film lasts up to about
+75 seconds: the program picks the strongest answers, and turns played by a human
+come first. The result plays right in the panel; "Zapisz film" saves a copy, also on
+a phone that has the panel open, and "Pokaż plik w folderze" opens the session folder.
+
+<img src="docs/images/film.jpg" alt="A frame of the concert film" width="240">
+
+Picture and sound come from the same list of notes, so a box flashes at the moment
+its note starts. The music is the orchestra you set for that session. A film from the
+simulator says "symulowana grzybnia" under the title. The answer is sped up 30 times,
+which is written at the bottom of the picture.
+
+`myco film data/session-name` makes a film from any earlier session.
 
 ### As an app
 
@@ -618,6 +652,7 @@ src/mycelial_orchestra/
     instruments.py            microphone, MIDI piano, repertoire
     live.py                   live playing: input in the terminal, speaker, MIDI
     panel.py, web/            live panel: server and page
+    album.py                  past sessions: list, listening, MP3
     app.py                    the panel in its own window, desktop shortcut
     guard.py                  detecting faults during a recording
     notify.py                 notifications on a phone (ntfy)

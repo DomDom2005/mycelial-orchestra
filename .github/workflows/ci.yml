@@ -62,14 +62,14 @@ jobs:
         shell: pwsh
         run: |
           myco app --simulate --shortcut
-          $path = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Jam session z grzybem.lnk'
+          $path = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Mycelial Orchestra.lnk'
           $link = (New-Object -ComObject WScript.Shell).CreateShortcut($path)
           $link | Format-List TargetPath, Arguments, WorkingDirectory, IconLocation
           if (-not (Test-Path $link.TargetPath)) { exit 1 }
           Start-Process $path
           Start-Sleep 12
           Get-Content "$HOME\.mycelial-orchestra\app.log"
-          $window = Get-Process pythonw | Where-Object MainWindowTitle -eq 'Jam session z grzybem'
+          $window = Get-Process pythonw | Where-Object MainWindowTitle -eq 'Mycelial Orchestra'
           if (-not $window) { exit 1 }
           $window.CloseMainWindow() | Out-Null
           if (-not $window.WaitForExit(20000)) { exit 1 }

@@ -40,7 +40,7 @@ from .experiment import TurnOutcome
 from .guard import Alert
 from .instruments import PhraseBook
 from .listeners import Listener
-from .live import JamFinished, human_plan, plan_from_text
+from .live import PlayFinished, human_plan, plan_from_text
 from .phrase import MAX_PHRASE_S, Phrase, notes_from_rows
 from .rhythms import Rhythm
 from .sonify import Note
@@ -249,7 +249,7 @@ class PanelHub(Listener):
 
     def on_block(self, phase: str, block: Block, phase_offset_s: float) -> None:
         if self._left:
-            raise JamFinished
+            raise PlayFinished
         mv = np.round(block.samples * 1000.0, 4)
         artifact = phase == "stimulus" or (
             phase == "listen" and phase_offset_s < self.config.analysis.guard_s
@@ -476,7 +476,7 @@ class PanelInput:
 
     def __call__(self) -> TurnPlan | None:
         if self.hub.stop_requested:
-            raise JamFinished
+            raise PlayFinished
         request = self.hub.next_request()
         slots = self.hub.config.stimulus.slots
         if isinstance(request, Phrase):

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "mycelial-orchestra"
 version = "0.1.0"
-description = "Jam session z grzybem: akwizycja, analiza, sonifikacja i AI dla grzybni boczniaka"
+description = "Mycelial Orchestra: akwizycja, analiza, sonifikacja i AI dla grzybni boczniaka"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

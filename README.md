@@ -1,4 +1,4 @@
-# Mycelial Orchestra — a jam session with a fungus
+# Mycelial Orchestra
 
 **English** · [Polski](README.pl.md)
 
@@ -86,7 +86,7 @@ With hardware (after flashing the firmware, see [docs/hardware.md](docs/hardware
 myco doctor --port COM3                              # does the board respond
 myco notify                                          # once: alerts on your phone
 myco listen --port COM3 --hours 48 --out data/nasluch   # stage 2: listening only
-myco panel --port COM3 --out data/jam                # play in the browser
+myco panel --port COM3 --out data/live               # play in the browser
 myco run --port COM3 --turns 36 --days 3 --out data/sesja   # stages 4-6
 myco report data/sesja --print
 myco sonify data/sesja --out out/koncert
@@ -103,9 +103,9 @@ use `--host 192.168.1.42` instead of `--port`.
 | `myco demo` | the whole experiment on the simulator: data, report, MIDI, WAV |
 | `myco doctor` | whether the board responds, its noise and resolution |
 | `myco listen` | stage 2: recording without stimuli for a given number of hours |
-| `myco app` | jam session in its own window: piano, guitar or a recording |
-| `myco panel` | jam session in the browser: piano, guitar or a recording |
-| `myco play` | jam session in the terminal, with a microphone, a MIDI piano or a key |
+| `myco app` | play live in its own window: piano, guitar or a recording |
+| `myco panel` | play live in the browser: piano, guitar or a recording |
+| `myco play` | play live in the terminal, with a microphone, a MIDI piano or a key |
 | `myco phrase` | what the program hears in a recording; saves phrases for the AI |
 | `myco run` | stages 4–6: turns with a rhythm, AI alternating with random choice |
 | `myco ear` | fungal ear: can the rhythm be guessed from the response |

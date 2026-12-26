@@ -413,7 +413,7 @@ def test_repertuar_od_nagrania_do_eksperymentu(
 
 
 def test_granie_fraz_i_wznowienie(tmp_path: Path) -> None:
-    saved, out = tmp_path / "frazy", tmp_path / "jam"
+    saved, out = tmp_path / "frazy", tmp_path / "live"
     _phrase([0, 0.5, 1.0], [57, 60, 64], "Riff").save(saved)
     command = ["play", "--simulate", "--phrases", str(saved), "--out", str(out)]
     assert main([*command, "--rhythms", "Riff,x..x..x."]) == 0

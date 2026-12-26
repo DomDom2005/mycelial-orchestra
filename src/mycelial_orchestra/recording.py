@@ -20,7 +20,7 @@ import json
 import platform
 import time
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, TextIO
@@ -238,7 +238,9 @@ class SessionWriter:
         if self.compress or not signal_path.exists():
             raise ValueError("wznawianie nie dziala dla sesji zapisanej z --compress")
         previous = json.loads((self.path / "session.json").read_text(encoding="utf-8"))
-        if config_from_dict(previous["config"]) != self.config:
+        # sama nazwa eksperymentu nie wplywa na pomiar, wiec moze byc inna
+        recorded = replace(config_from_dict(previous["config"]), name=self.config.name)
+        if recorded != self.config:
             raise ValueError(
                 f"sesja w {self.path} ma inna konfiguracje: wznow ja z tymi samymi opcjami"
             )

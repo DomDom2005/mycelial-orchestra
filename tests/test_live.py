@@ -66,7 +66,7 @@ def test_odpowiedzi_grajacego(selector: RhythmSelector) -> None:
         plan("x.x")
     with pytest.raises(ValueError, match="nieznany znak"):
         plan("bum")
-    with pytest.raises(live.JamFinished):
+    with pytest.raises(live.PlayFinished):
         plan("koniec")
 
 
@@ -92,7 +92,7 @@ def test_klawiatura_pyta_do_skutku(selector: RhythmSelector) -> None:
     assert _poll(source).rhythm.as_string() == "x......."
     assert "Nie udalo sie" in said[0]
     assert _poll(source).rhythm.as_string() == "xx......"  # pusty Enter = wystukiwanie
-    with pytest.raises(live.JamFinished):
+    with pytest.raises(live.PlayFinished):
         _poll(source)
 
 
@@ -225,7 +225,7 @@ def test_namysl_grajacego_nie_robi_dziury_w_danych(
         except StopIteration:
             return live.plan_from_text("x..x..x.", selector, slots=8, index=0)
 
-    path = tmp_path / "jam"
+    path = tmp_path / "live"
     player = live.LivePlayer(short_config, [])
     with (
         SimulatedMycelium(short_config, seed=4) as device,
@@ -246,7 +246,7 @@ def test_namysl_grajacego_nie_robi_dziury_w_danych(
 def test_polecenie_play_zapisuje_sesje_i_dzwiek(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    out, sound = tmp_path / "jam", tmp_path / "jam.wav"
+    out, sound = tmp_path / "live", tmp_path / "live.wav"
     code = main(
         ["play", "--simulate", "--speed", "60", "--rhythms", "x..x..x.,ai,cisza"]
         + ["--record", str(sound), "--out", str(out)]

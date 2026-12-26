@@ -383,8 +383,13 @@ def _ready(first_setup: ExperimentConfig, stage: Any, **connection: Any) -> Wiza
     ],
 )
 def test_przelaczenie_wymaga_potwierdzen(
-    first_setup: ExperimentConfig, stage: str, data: dict[str, Any], why: str
+    first_setup: ExperimentConfig,
+    monkeypatch: pytest.MonkeyPatch,
+    stage: str,
+    data: dict[str, Any],
+    why: str,
 ) -> None:
+    monkeypatch.setattr(wizard, "on_mains", lambda: False)  # komputer testowy bywa na zasilaczu
     w = _ready(first_setup, stage)
     with pytest.raises(ValueError, match=why):
         w.handle("/api/wizard/switch", data)

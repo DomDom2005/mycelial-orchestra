@@ -50,7 +50,7 @@ TAIL_S = 1.0
 REQUIREMENTS = ("av>=16", "pillow>=11")
 
 NOT_YET = "film da się zrobić dopiero wtedy, gdy grzybnia odpowie na pierwszy rytm"
-MUTED = "wszystkie pudełka są wyciszone: podgłośnij któreś w części Orkiestra"
+ALL_MUTED = "wszystkie pudełka są wyciszone: podgłośnij któreś w części Orkiestra"
 NO_SIGNAL = "w tej sesji nie ma sygnału żywej grzybni, więc nie ma kto zagrać"
 
 GROUND = (21, 20, 27)
@@ -170,7 +170,7 @@ def plan_film(session: Session, *, max_s: float = MAX_FILM_S) -> tuple[Scene, ..
     if not chosen:
         orchestra = Orchestra.as_heard(session)
         silent = all(orchestra.seat(name).gain == 0 for name in session.channel_names)
-        raise ValueError(MUTED if silent else NO_SIGNAL)
+        raise ValueError(ALL_MUTED if silent else NO_SIGNAL)
     scenes = []
     at = 0.4  # chwila na zobaczenie tytulu
     for _, scene in sorted(chosen, key=lambda c: c[0]):
@@ -208,7 +208,7 @@ def _listening_film(session: Session, max_s: float) -> tuple[Scene, ...]:
         raise ValueError(NO_SIGNAL)
     notes = [n for n in concert_notes(session) if n.gain > 0]
     if not notes:
-        raise ValueError(MUTED)
+        raise ValueError(ALL_MUTED)
     last = max(n.t_s for n in notes)
     starts = np.arange(0.0, max(last - max_s, 0.0) + 1.0, 5.0)
     times = np.array([n.t_s for n in notes])

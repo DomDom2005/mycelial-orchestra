@@ -42,6 +42,7 @@ from .instruments import PhraseBook
 from .listeners import Listener
 from .live import PlayFinished, human_plan, plan_from_text
 from .phrase import MAX_PHRASE_S, Phrase, notes_from_rows
+from .preferences import Preferences
 from .rhythms import Rhythm
 from .sonify import Note
 from .transcribe import ANALYSIS_RATE_HZ, transcribe
@@ -61,6 +62,8 @@ _ASSETS = {
     "/panel.css": ("panel.css", "text/css; charset=utf-8"),
     "/panel.js": ("panel.js", "text/javascript; charset=utf-8"),
     "/colony.js": ("colony.js", "text/javascript; charset=utf-8"),
+    "/likes.js": ("likes.js", "text/javascript; charset=utf-8"),
+    "/likes.css": ("likes.css", "text/css; charset=utf-8"),
 }
 
 
@@ -159,6 +162,8 @@ class PanelHub(Listener):
         self._queue: deque[str | Phrase] = deque()
         #: repertuar sesji; bez niego panel przyjmuje tylko rytmy
         self.book: PhraseBook | None = None
+        #: ekran "Co polubila grzybnia"; bez niego strona nie pokazuje przycisku
+        self.preferences: Preferences | None = None
         self._drafts: dict[str, tuple[Phrase, np.ndarray | None]] = {}
         self.finished = False
 
@@ -634,6 +639,10 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
             elif url.path == "/events":
                 if self._allowed(key):
                     self._stream()
+            elif url.path == "/api/likes":
+                if self._allowed(key):
+                    query = parse_qs(url.query)
+                    self._likes(query.get("set", [""])[0], query.get("box", [""])[0])
             elif url.path == "/phone.svg":
                 if self._allowed(key):
                     phone = server.phone_url
@@ -643,6 +652,15 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
                         self._reply(HTTPStatus.OK, qr_svg(phone), "image/svg+xml")
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "nie ma takiej strony"})
+
+        def _likes(self, chosen: str, box: str) -> None:
+            if hub.preferences is None:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "ten pomiar nie ma zapisu sesji"})
+                return
+            try:
+                self._json(HTTPStatus.OK, hub.preferences.view(chosen, box))
+            except ValueError as exc:
+                self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
 
         def do_POST(self) -> None:  # noqa: N802
             path = urlsplit(self.path).path

@@ -8,6 +8,7 @@
 <title>Mycelial Orchestra</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/panel.css">
+<link rel="stylesheet" href="/likes.css">
 </head>
 <body>
 <header class="top">
@@ -19,6 +20,7 @@
   </dl>
   <div class="tools">
     <button id="sound" type="button" aria-pressed="false">Włącz dźwięk</button>
+    <button id="likes-open" type="button">Co polubiła grzybnia</button>
     <button id="phone" type="button" hidden>Otwórz na telefonie</button>
   </div>
 </header>
@@ -129,6 +131,16 @@
   <img id="qr" alt="Kod QR z adresem panelu" width="240" height="240">
   <form method="dialog"><button type="submit">Zamknij</button></form>
 </dialog>
+<dialog id="likes" class="likes" aria-labelledby="likes-heading">
+  <header class="likes-top">
+    <h2 id="likes-heading">Co polubiła grzybnia</h2>
+    <label id="likes-choice">Dane: <select id="likes-set"></select></label>
+    <label id="likes-boxes" hidden>Pudełko: <select id="likes-box"></select></label>
+    <form method="dialog"><button type="submit" autofocus>Zamknij</button></form>
+  </header>
+  <div id="likes-body" aria-live="off"></div>
+</dialog>
 <script type="module" src="/panel.js"></script>
+<script type="module" src="/likes.js"></script>
 </body>
 </html>

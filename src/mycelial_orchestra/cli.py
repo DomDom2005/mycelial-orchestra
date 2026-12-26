@@ -84,6 +84,7 @@ from .panel import (
     qr_terminal,
 )
 from .phrase import load_phrase, load_repertoire, repertoire_rhythms
+from .preferences import Preferences
 from .recording import SessionWriter, list_sessions, load_session
 from .rhythms import library
 from .stats import required_turns
@@ -228,6 +229,7 @@ def _measurement(
         hub = None
         if _wants_panel(args):
             hub = PanelHub(cfg, mode=mode, speed=_speed(args), simulated=simulated, ear=ear)
+            hub.preferences = Preferences(out)
             guard.handlers.append(hub.on_alert)
             listeners.append(hub)
             outputs.append(PanelSound(hub))

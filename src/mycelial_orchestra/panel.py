@@ -37,6 +37,8 @@ import numpy as np
 from .ai.selector import RhythmSelector, TurnPlan
 from .album import PATHS as ALBUM_PATHS
 from .album import Album
+from .concert import PATH as CONCERT_PATH
+from .concert import ConcertMemory
 from .config import TAP_SLOTS, ExperimentConfig
 from .devices.base import Block
 from .ear import GROUP_LABELS, LiveEar
@@ -79,6 +81,9 @@ _ASSETS = {
     "/wizard.css": ("wizard.css", "text/css; charset=utf-8"),
     "/likes.js": ("likes.js", "text/javascript; charset=utf-8"),
     "/likes.css": ("likes.css", "text/css; charset=utf-8"),
+    "/concert.js": ("concert.js", "text/javascript; charset=utf-8"),
+    "/concert.css": ("concert.css", "text/css; charset=utf-8"),
+    "/mycelium.js": ("mycelium.js", "text/javascript; charset=utf-8"),
 }
 
 
@@ -187,6 +192,9 @@ class PanelHub(Listener):
         #: robi filmy z tej sesji; bez niego panel nie pokazuje guzika
         self.film: FilmDesk | None = None
         self.finished = False
+        #: koncert ma osobne okno na drugim ekranie
+        self.on_stage = False
+        self._turn_index = 0
 
     # -- rozsylanie --------------------------------------------------------
     def _send(self, kind: str, **data: Any) -> None:
@@ -261,13 +269,21 @@ class PanelHub(Listener):
                 "instruments": [i.to_dict() for i in INSTRUMENTS.values()],
                 "orchestra": self.orchestra.to_list(),
                 "finished": self.finished,
+                "stage": self.on_stage,
             }
 
     # -- zdarzenia pomiaru -------------------------------------------------
     def on_turn_start(self, index: int, plan: TurnPlan | None) -> None:
         with self._lock:
             self._rhythm = None
+            self._turn_index = index
         self._send("turn", index=index)
+
+    def set_stage(self, on: bool) -> None:
+        """Okno koncertu na drugim ekranie wlasnie sie otworzylo albo zniknelo."""
+        with self._lock:
+            self.on_stage = on
+            self._send("stage", on=on)
 
     def stop(self) -> None:
         """Skoncz sesje od razu, w srodku tury."""
@@ -320,9 +336,11 @@ class PanelHub(Listener):
         with self._lock:
             start = self._t[-1] if self._t else 0.0
             self._rhythm = {
+                "index": self._turn_index,
                 "name": plan.rhythm.name,
                 "pattern": plan.rhythm.as_string(),
                 "levels": plan.rhythm.levels_text,
+                "tones": plan.rhythm.tones_text,
                 "phrase": plan.rhythm.phrase is not None,
                 "agent": plan.agent,
                 "t": start,
@@ -612,6 +630,10 @@ class PanelServer:
     ) -> None:
         self.hub = hub
         self.album = album
+        self.concert = ConcertMemory(album) if album is not None else None
+        #: pelny ekran dla koncertu; umie to tylko wlasne okno programu, w
+        #: przegladarce robi to sama strona. Zwraca "window" albo "screen".
+        self.stage: Callable[[bool], str] | None = None
         #: filmy z wczesniejszych sesji tego samego panelu, moze jeszcze nieskonczone
         self._earlier_films: list[FilmDesk] = []
         #: True: po pomiarze strona dziala dalej, az ktos zawola `close`
@@ -650,6 +672,7 @@ class PanelServer:
     def show(self, hub: PanelHub, session: Path) -> None:
         """Pokaz nastepna sesje pod tym samym adresem; otwarte strony wczytaja sie od nowa."""
         old, self.hub = self.hub, hub
+        hub.on_stage = old.on_stage
         if self.album is not None:
             self.album.current = session.resolve()
         if old.film is not None:
@@ -758,6 +781,10 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
                         url.path, parse_qs(url.query), self.headers.get("Range")
                     )
                     self._reply(reply.status, reply.body, reply.content_type, reply.headers)
+            elif url.path == CONCERT_PATH:
+                if self._allowed(key):
+                    memory = server.concert
+                    self._json(HTTPStatus.OK, memory.view() if memory else {"sessions": []})
             elif url.path == "/api/likes":
                 if self._allowed(key):
                     query = parse_qs(url.query)
@@ -811,6 +838,12 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
                     reply["wizard"] = server.wizard.handle(path, data)
                 elif path == "/api/notes":
                     reply["phrase"] = hub.hear_notes(data.get("notes"))
+                elif path == "/api/stage":
+                    if self.client_address[0] != "127.0.0.1":
+                        raise ValueError("pełny ekran włączysz tylko na komputerze z programem")
+                    reply["where"] = (
+                        server.stage(data.get("on") is True) if server.stage else "page"
+                    )
                 elif path == "/api/film":
                     hub.make_film()
                 elif path == "/api/film/show":

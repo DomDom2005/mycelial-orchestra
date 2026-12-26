@@ -4,7 +4,7 @@
 const LIVE_INK = "233, 225, 210";
 const GLOW = "255, 184, 84";
 
-function random(seed) {
+export function random(seed) {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;

@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,6 +20,15 @@ from mycelial_orchestra.panel import PanelHub, PanelServer, _Server
 from mycelial_orchestra.recording import load_session
 
 
+class FakeEvent:
+    def __init__(self) -> None:
+        self.handlers: list[Any] = []
+
+    def __iadd__(self, handler: Any) -> FakeEvent:
+        self.handlers.append(handler)
+        return self
+
+
 class FakeWebview:
     """Okno, ktore zamyka sie, gdy `until` na to pozwoli."""
 
@@ -29,10 +39,28 @@ class FakeWebview:
         self.options: dict[str, Any] = {}
         self.loaded = threading.Event()
         self.settings: dict[str, Any] = {}
+        self.events = SimpleNamespace(closed=FakeEvent())
+        self.native = SimpleNamespace(_scale=1.25)
+        self.x, self.y, self.width, self.height = 100, 100, 1280, 860
+        self.screens = [SimpleNamespace(x=0, y=0, width=1920, height=1080)]
+        self.fullscreen = False
+        self.others: list[FakeWebview] = []
 
     def create_window(self, title: str, **options: Any) -> FakeWebview:
-        self.options = {"title": title, **options}
-        return self
+        window = self
+        if self.options:  # nastepne okno
+            window = FakeWebview(None)
+            self.others.append(window)
+        window.options = {"title": title, **options}
+        return window
+
+    def toggle_fullscreen(self) -> None:
+        self.fullscreen = not self.fullscreen
+
+    def destroy(self) -> None:
+        # jak w pywebview: o zamknieciu mowi osobny watek
+        for handler in self.events.closed.handlers:
+            threading.Thread(target=handler).start()
 
     def load_url(self, url: str) -> None:
         self.urls.append(url)
@@ -126,6 +154,69 @@ def test_okno_pyta_przed_zamknieciem_po_przejsciu_na_zywa_grzybnie() -> None:
         assert len(window._window.urls) == 1  # strona wczytuje sie sama
         window.close()
         assert server.hub.stop_requested
+
+
+# --------------------------------------------------------- tryb koncertowy ---
+@pytest.fixture
+def opened() -> Iterator[tuple[app.AppWindow, FakeWebview, PanelServer]]:
+    window, view = app.AppWindow(lambda on_panel: 0), FakeWebview(None)
+    view.options = {"title": app.TITLE}
+    window._window = window._webview = view
+    with PanelServer(PanelHub(default_config(), simulated=True), port=0) as server:
+        window._opened(server)
+        yield window, view, server
+
+
+def _wait(condition: Any) -> None:
+    deadline = time.monotonic() + 5
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.01)
+
+
+def test_koncert_na_jedynym_ekranie_zajmuje_okno_panelu(opened: Any) -> None:
+    window, view, server = opened
+    for _ in range(2):  # drugie klikniecie nie moze cofnac pierwszego
+        assert server.stage(True) == "window"
+        assert view.fullscreen
+    for _ in range(2):
+        assert server.stage(False) == "window"
+        assert not view.fullscreen
+    assert view.others == []
+
+
+@pytest.mark.parametrize("x", [1920, -2560])
+def test_koncert_na_drugim_ekranie_ma_osobne_okno(opened: Any, x: int) -> None:
+    window, view, server = opened
+    tv = SimpleNamespace(x=x, y=0, width=1920, height=1080)
+    view.screens.append(tv)
+    assert server.stage(True) == "screen"
+    assert server.stage(True) == "screen"
+    (concert,) = view.others
+    assert concert.options["fullscreen"] is True
+    assert concert.options["url"].endswith("&app=1&concert=1")
+    # pywebview mnozy polozenie przez skale: okno ma trafic do srodka tego ekranu
+    left = concert.options["x"] * 1.25
+    assert tv.x <= left
+    assert left + concert.options["width"] * 1.25 <= tv.x + tv.width
+    assert not view.fullscreen
+    assert server.hub.on_stage
+
+    server.show(PanelHub(default_config(), simulated=True), Path("data/nastepna"))
+    assert server.hub.on_stage  # nowa sesja nie gubi otwartego koncertu
+    assert server.stage(False) == "screen"
+    _wait(lambda: not server.hub.on_stage)
+    assert server.stage(True) == "screen"
+    assert len(view.others) == 2
+
+
+def test_zamkniecie_panelu_zamyka_tez_koncert(opened: Any) -> None:
+    window, view, server = opened
+    window._main_closed()  # bez koncertu nie ma czego zamykac
+    view.screens.append(SimpleNamespace(x=1920, y=0, width=1920, height=1080))
+    server.stage(True)
+    window._main_closed()
+    _wait(lambda: window._concert is None)
 
 
 def test_zgoda_tylko_dla_wlasnej_strony() -> None:

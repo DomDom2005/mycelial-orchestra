@@ -85,6 +85,8 @@ class AppWindow:
             min_size=(400, 600),
             background_color="#15141b",
             text_select=True,
+            # ta opcja jest dla okien bez ramki; tu na pelnym ekranie zostawia jasna obwodke
+            shadow=False,
             confirm_close=confirm_close,
         )
         # program konczy sie dopiero, gdy znikna wszystkie okna
@@ -182,7 +184,6 @@ class AppWindow:
             width=640,
             height=400,
             fullscreen=True,
-            shadow=False,  # z cieniem Windows zostawia jasna ramke wokol ekranu
             background_color="#0d0c12",
         )
         concert.events.closed += lambda: self._concert_closed(concert)

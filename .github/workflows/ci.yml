@@ -55,9 +55,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev,app]"
       - name: Testy okna i panelu
-        run: pytest -q tests/test_app.py tests/test_panel.py tests/test_album.py tests/test_film.py
+        run: pytest -q tests/test_app.py tests/test_panel.py tests/test_album.py tests/test_film.py tests/test_wizard.py
       - name: Prawdziwe okno, MIDI, mikrofon i album
         run: python tests/check_window.py
+      - name: Kreator podlaczenia w prawdziwym oknie
+        if: ${{ !cancelled() }}
+        run: python tests/check_wizard_window.py
       - name: Film w prawdziwym oknie, z pobraniem brakujacego pakietu
         if: ${{ !cancelled() }}
         run: |

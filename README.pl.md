@@ -29,6 +29,7 @@ myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 - [Granie na instrumencie](#granie-na-instrumencie)
 - [Strażnik eksperymentu](#strażnik-eksperymentu)
 - [Grzybowe ucho](#grzybowe-ucho)
+- [Co polubiła grzybnia](#co-polubiła-grzybnia)
 - [Jak wygląda jedna tura](#jak-wygląda-jedna-tura)
 - [Jak liczymy odpowiedź](#jak-liczymy-odpowiedź)
 - [Jak działa AI](#jak-działa-ai)
@@ -57,6 +58,7 @@ myco demo --out out/demo      # 2 dni po 12 tur, raport + MIDI + WAV
 | Strażnik | `guard.py`, `notify.py` | wykrywa awarie w trakcie zapisu i powiadamia telefon |
 | Grzybowe ucho | `ear.py` | zgaduje rytm z samej odpowiedzi, żywa grzybnia kontra kontrole |
 | Orkiestra | `orchestra.py` | instrument i głośność każdego pudełka |
+| Co polubiła | `preferences.py` | na które frazy próbka reaguje najmocniej, dzień po dniu, obok kontroli |
 | Sonifikacja | `sonify.py` | sygnał → MIDI i WAV, bez zewnętrznego syntezatora |
 | AI | `ai/` | regresja bayesowska na cechach rytmu, Thompson albo UCB |
 | Przebieg | `experiment.py` | pętla tur, bezpieczeństwo, nauka w locie |
@@ -231,6 +233,31 @@ domowym. W Windows okno korzysta z WebView2, które jest częścią Windows 11. 
 Linuksie i macOS `pywebview` może wymagać [dodatkowych
 pakietów](https://pywebview.flowrl.com/guide/installation.html).
 
+### Podłączanie prawdziwej płytki
+
+W `myco panel` i `myco app` przycisk „Podłącz grzybnię" otwiera kreator, który
+przeprowadza z symulacji na żywą grzybnię, bez terminala:
+
+1. **Płytka.** Sam znajduje ESP32 na USB albo w domowej sieci Wi-Fi i sprawdza, czy
+   ma w sobie właściwy program. Jeśli nie, pokazuje gotowe polecenia.
+2. **Połączenia.** Przez około 20 sekund słucha każdego wejścia i mówi, co jest nie
+   tak i które przewody sprawdzić: źle ustawiony przełącznik ADDR, milczący moduł,
+   luźny przewód, igła bez kontaktu. Najpierw na opornikach, potem na igłach.
+3. **Grzybnia.** Kończy i zapisuje symulację, a potem w tym samym oknie zaczyna nową
+   sesję. „Słuchaj grzybni" zapisuje bez żadnych bodźców i jest właściwym wyborem
+   dla pierwszego układu. Granie wymaga toru impulsów i osobnego potwierdzenia.
+
+Kreator używa `configs/koszyk1.toml`; zmienia to `--config`. W czasie sprawdzania
+nigdy nie wysyła impulsu i nie zmienia żadnego limitu bezpieczeństwa. Gdy igły są na
+kablu USB, nie ruszy, dopóki laptop się ładuje. Jeśli płytka zniknie w chwili
+przełączania, program wraca do symulacji.
+
+**Czego nie widzi.** Płytka mierzy napięcie, a nie styk. Opornik, który wypadł, może
+wyglądać tak samo jak wpięty, a odłączona igła może wyglądać jak opornik, więc
+kreator prosi, żeby te przewody obejrzeć samemu. Progi są szacunkiem. Kreator
+sprawdzono z prawdziwym firmware na udawanej płytce (`tests/board`), ale nigdy z
+fizycznym ESP32. Próba bez płytki, w Linuksie: `python tests/try_wizard.py`.
+
 ## Granie na instrumencie
 
 ```bash
@@ -398,6 +425,50 @@ grzybnia nie słyszy.
 
 W trakcie pomiaru panel pokazuje bieżący wynik. Uczy się on tylko na wcześniejszych
 rundach i jest do oglądania; wniosek daje raport `ucho.md`.
+
+## Co polubiła grzybnia
+
+Kliknij w panelu „Co polubiła grzybnia”. Ekran pokazuje, na które frazy ta
+próbka reaguje najmocniej, jak na tych samych frazach wypadły kontrole i jak to
+się zmienia z dnia na dzień. Liczy się z zapisanych tur, więc działa też w
+trakcie pomiaru.
+
+![Co polubiła grzybnia: ranking fraz obok kontroli](docs/images/likes.jpg)
+
+Ulubioną frazę nazywa dopiero, gdy zgadza się wszystko naraz:
+
+- fraza zagrała co najmniej 3 razy i były co najmniej 3 tury z ciszą,
+- żywa grzybnia reaguje mocniej niż zabita **i** mocniej niż samo podłoże,
+  każde porównane osobno,
+- fraza odstaje od pozostałych w teście permutacyjnym z poprawką Holma,
+  tasowanym w obrębie dnia,
+- kontrole nie rozróżniają fraz. Jeśli rozróżniają, to może być elektronika, i
+  ekran to mówi.
+
+W innym razie pisze, czego brakuje. **Każde pudełko może lubić co innego.**
+Średnia z pudełek nie pokaże wtedy ulubionej, więc można wybrać jedno pudełko.
+
+**Dni.** Do oceny zmiany potrzeba co najmniej 6 tur tej samej frazy w różne dni.
+Dla całej próbki jednostką jest blok około 4 godzin, bo sąsiednie tury są do
+siebie podobne. Ekran nie zna przyczyny zmiany: może to być przyzwyczajenie,
+wysychanie albo poruszone elektrody.
+
+**Które nagrania.** Sesje z prawdziwą grzybnią z tego samego katalogu i z tymi
+samymi ustawieniami są łączone, przy założeniu, że w pudełkach są wciąż te same
+próbki; można też wybrać tylko trwającą sesję. Sesje z symulatora są wyraźnie
+oznaczone i nigdy się nie łączą: ani z prawdziwymi, ani ze sobą. Żeby zobaczyć
+kilka dni naraz:
+
+```bash
+myco run --simulate --days 5 --turns 72 --out data/piec-dni   # najwyżej kilka minut
+myco panel --simulate     # potem wybierz tę sesję w polu „Dane”
+```
+
+Na sztucznych danych, w których każda fraza działała tak samo, ekran wskazał
+błędnie najlepszą albo najsłabszą w około 3 do 7% z 200 prób. W pięciodniowej
+sesji z symulatora ranking pojedynczego pudełka zgadzał się z jego ukrytym
+gustem (korelacja rang od 0,68 do 0,89 w czterech pudełkach). Na prawdziwej
+grzybni nie był sprawdzany.
 
 ## Jak wygląda jedna tura
 
@@ -645,10 +716,12 @@ src/mycelial_orchestra/
     live.py                   granie na żywo: pytanie w terminalu, głośnik, MIDI
     panel.py, web/            panel na żywo: serwer i strona
     album.py                  dawne sesje: lista, odsłuch, MP3
+    wizard.py                 kreator: znajdź płytkę, sprawdź elektrody, przejdź na żywo
     app.py                    panel we własnym oknie, skrót na pulpicie
     guard.py                  wykrywanie awarii w trakcie zapisu
     notify.py                 powiadomienia na telefon (ntfy)
     ear.py                    zgadywanie rytmu z odpowiedzi
+    preferences.py            na które frazy próbka reaguje, dzień po dniu
     listeners.py              jak dźwięk, panel, strażnik i ucho podłączają się do pomiaru
     orchestra.py              instrumenty i głośności pudełek
     sonify.py                 MIDI i WAV
@@ -661,7 +734,7 @@ tests/                        testy, wszystkie bez sprzętu
 ## Rozwój
 
 ```bash
-pytest -q                     # wszystkie testy (ok. półtorej minuty)
+pytest -q                     # wszystkie testy (ok. czterech minut)
 pytest -q -m "not slow"       # bez testów symulujących setki tur
 ruff check src tests && ruff format --check src tests
 ```

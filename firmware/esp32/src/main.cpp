@@ -451,6 +451,7 @@ void sendSamples() {
   }
   if (failures == mo::kMaxChannels) {
     logLine("WARN", "no_adc_response");
+    ++g_seq;
     return;  // host zobaczy luke w numeracji i wpisze brak danych
   }
   char line[220];

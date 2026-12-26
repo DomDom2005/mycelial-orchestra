@@ -110,10 +110,14 @@ class AppWindow:
 
     def _opened(self, server: PanelServer) -> None:
         with self._lock:
+            known = self._server is server
             self._server = server
             server.keep_open = True  # po zakonczeniu grania w oknie dalej dziala album
             if self._closed:
                 server.hub.leave()
+                return
+            if known:  # nastepna sesja pod tym samym adresem, strona wczyta sie sama
+                self._window.confirm_close = not server.hub.simulated
                 return
         self._window.load_url(f"{server.url}&app=1")
 

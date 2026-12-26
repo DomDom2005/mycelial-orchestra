@@ -132,6 +132,7 @@ const HANDLERS = {
   film(m) { S.film = m.film; showFilm(); },
   orchestra(m) { orchestra.show(m.orchestra); },
   notes(m) { playNotes(m.notes); },
+  reload() { events.close(); location.reload(); }, // program przeszedl do nowej sesji
   finished() {
     S.finished = true;
     if (!inApp) events.close(); // okno programu dziala dalej i czeka na film

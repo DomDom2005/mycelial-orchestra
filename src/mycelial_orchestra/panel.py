@@ -29,7 +29,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
@@ -48,9 +48,13 @@ from .listeners import Listener
 from .live import PlayFinished, human_plan, plan_from_text
 from .orchestra import INSTRUMENTS, Orchestra
 from .phrase import MAX_PHRASE_S, Phrase, notes_from_rows
+from .preferences import Preferences
 from .rhythms import Rhythm
 from .sonify import Note
 from .transcribe import ANALYSIS_RATE_HZ, transcribe
+
+if TYPE_CHECKING:
+    from .wizard import Wizard
 
 Mode = Literal["play", "run", "listen", "ear"]
 
@@ -71,6 +75,10 @@ _ASSETS = {
     "/colony.js": ("colony.js", "text/javascript; charset=utf-8"),
     "/film.js": ("film.js", "text/javascript; charset=utf-8"),
     "/orchestra.js": ("orchestra.js", "text/javascript; charset=utf-8"),
+    "/wizard.js": ("wizard.js", "text/javascript; charset=utf-8"),
+    "/wizard.css": ("wizard.css", "text/css; charset=utf-8"),
+    "/likes.js": ("likes.js", "text/javascript; charset=utf-8"),
+    "/likes.css": ("likes.css", "text/css; charset=utf-8"),
 }
 
 
@@ -173,6 +181,8 @@ class PanelHub(Listener):
         self._queue: deque[str | Phrase] = deque()
         #: repertuar sesji; bez niego panel przyjmuje tylko rytmy
         self.book: PhraseBook | None = None
+        #: ekran "Co polubila grzybnia"; bez niego strona nie pokazuje przycisku
+        self.preferences: Preferences | None = None
         self._drafts: dict[str, tuple[Phrase, np.ndarray | None]] = {}
         #: robi filmy z tej sesji; bez niego panel nie pokazuje guzika
         self.film: FilmDesk | None = None
@@ -259,12 +269,16 @@ class PanelHub(Listener):
             self._rhythm = None
         self._send("turn", index=index)
 
-    def leave(self) -> None:
-        """Skoncz od razu, w srodku tury: grajacy zamknal okno programu."""
+    def stop(self) -> None:
+        """Skoncz sesje od razu, w srodku tury."""
         self.stop_requested = True
         self._left = True
         if self.on_leave is not None:
             self.on_leave()
+
+    def leave(self) -> None:
+        """Grajacy zamknal okno programu: skoncz sesje i nie rob dalej filmu."""
+        self.stop()
         if self.film is not None:
             self.film.cancel()
 
@@ -598,8 +612,12 @@ class PanelServer:
     ) -> None:
         self.hub = hub
         self.album = album
+        #: filmy z wczesniejszych sesji tego samego panelu, moze jeszcze nieskonczone
+        self._earlier_films: list[FilmDesk] = []
         #: True: po pomiarze strona dziala dalej, az ktos zawola `close`
         self.keep_open = False
+        #: kreator podlaczenia plytki; tylko w `myco panel` i `myco app`
+        self.wizard: Wizard | None = None
         self.lan = lan
         self.key = key or secrets.token_urlsafe(9)
         self._httpd = self._bind(port)
@@ -629,19 +647,32 @@ class PanelServer:
         address = _lan_address()
         return f"http://{address}:{self.port}/?k={self.key}" if address else None
 
+    def show(self, hub: PanelHub, session: Path) -> None:
+        """Pokaz nastepna sesje pod tym samym adresem; otwarte strony wczytaja sie od nowa."""
+        old, self.hub = self.hub, hub
+        if self.album is not None:
+            self.album.current = session.resolve()
+        if old.film is not None:
+            self._earlier_films.append(old.film)
+        old._send("reload")
+
     def __enter__(self) -> PanelServer:
         self._thread.start()
         return self
 
     def __exit__(self, *exc: object) -> None:
-        if self.hub.film is not None and not self.keep_open:
-            self.hub.film.wait()  # zaczety film ma sie skonczyc, zanim zniknie program
+        if not self.keep_open:  # zaczety film ma sie skonczyc, zanim zniknie program
+            for film in (*self._earlier_films, self.hub.film):
+                if film is not None:
+                    film.wait()
         self.hub.finish()
         self.hub.drain()
         if not self.keep_open:
             self.close()
 
     def close(self) -> None:
+        for film in self._earlier_films:
+            film.cancel()
         self._httpd.shutdown()
         self._httpd.server_close()
 
@@ -658,8 +689,6 @@ class _Server(ThreadingHTTPServer):
 
 
 def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
-    hub = server.hub
-
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
@@ -729,6 +758,10 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
                         url.path, parse_qs(url.query), self.headers.get("Range")
                     )
                     self._reply(reply.status, reply.body, reply.content_type, reply.headers)
+            elif url.path == "/api/likes":
+                if self._allowed(key):
+                    query = parse_qs(url.query)
+                    self._likes(query.get("set", [""])[0], query.get("box", [""])[0])
             elif url.path == "/phone.svg":
                 if self._allowed(key):
                     phone = server.phone_url
@@ -739,7 +772,18 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "nie ma takiej strony"})
 
+        def _likes(self, chosen: str, box: str) -> None:
+            preferences = server.hub.preferences
+            if preferences is None:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "ten pomiar nie ma zapisu sesji"})
+                return
+            try:
+                self._json(HTTPStatus.OK, preferences.view(chosen, box))
+            except ValueError as exc:
+                self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+
         def do_POST(self) -> None:  # noqa: N802
+            hub = server.hub  # po przelaczeniu sesji jest inny
             path = urlsplit(self.path).path
             length = int(self.headers.get("Content-Length") or 0)
             limit = {"/api/audio": MAX_AUDIO_BYTES, "/api/notes": MAX_NOTES_BYTES}.get(path, 1000)
@@ -761,7 +805,11 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
                 data = json.loads(raw or b"{}")
                 if not isinstance(data, dict):
                     raise ValueError("oczekiwano obiektu JSON")
-                if path == "/api/notes":
+                if path.startswith("/api/wizard/"):
+                    if server.wizard is None:
+                        raise ValueError("w tym trybie nie ma kreatora")
+                    reply["wizard"] = server.wizard.handle(path, data)
+                elif path == "/api/notes":
                     reply["phrase"] = hub.hear_notes(data.get("notes"))
                 elif path == "/api/film":
                     hub.make_film()
@@ -778,7 +826,8 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
 
         def _film(self) -> None:
             """Ostatni film. Telefony prosza o plik po kawalku (naglowek Range)."""
-            path = hub.film.path() if hub.film is not None else None
+            film = server.hub.film
+            path = film.path() if film is not None else None
             if path is None or not path.exists():
                 self._json(HTTPStatus.NOT_FOUND, {"error": "nie ma jeszcze filmu"})
                 return
@@ -821,6 +870,7 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
             self.send_header("Connection", "close")
             self.end_headers()
             self.close_connection = True
+            hub = server.hub
             client = hub.connect()
             try:
                 while not client.lost:

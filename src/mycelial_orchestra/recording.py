@@ -251,9 +251,7 @@ class SessionWriter:
         rows, last_t = _count_rows(signal_path)
         self._n_samples = rows
         self.next_t_s = last_t + 1.0 / self._rate if rows else 0.0
-        self.earlier_turns = tuple(
-            TurnRecord.from_json(json.loads(x)) for x in _read_lines(self.path / "turns.jsonl")
-        )
+        self.earlier_turns = read_turns(self.path)
         n = max(0, int(round((time.time() - stopped) * self._rate)))
         self.meta = {
             **previous,
@@ -392,9 +390,7 @@ def load_session(path: str | Path) -> Session:
         hum = arr[:, 2]
         signals = arr[:, 3:].T
 
-    turns = tuple(
-        TurnRecord.from_json(json.loads(line)) for line in _read_lines(path / "turns.jsonl")
-    )
+    turns = read_turns(path)
     events = tuple(json.loads(line) for line in _read_lines(path / "events.jsonl"))
     return Session(
         path=path,
@@ -434,6 +430,13 @@ def _read_lines(path: Path) -> Iterator[str]:
     # wiersz bez znaku konca linii to urwany zapis
     lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
     return (line for line in lines if line.strip() and line.endswith("\n"))
+
+
+def read_turns(path: Path) -> tuple[TurnRecord, ...]:
+    """Same tury sesji, bez sygnalu; dziala tez w trakcie zapisu."""
+    return tuple(
+        TurnRecord.from_json(json.loads(line)) for line in _read_lines(path / "turns.jsonl")
+    )
 
 
 def list_sessions(root: str | Path) -> tuple[Path, ...]:

@@ -115,6 +115,19 @@ def test_okno_zamkniete_przed_startem_serwera() -> None:
     assert hub.stop_requested
 
 
+def test_okno_pyta_przed_zamknieciem_po_przejsciu_na_zywa_grzybnie() -> None:
+    window = app.AppWindow(lambda on_panel: 0)
+    window._window = FakeWebview(None)
+    with PanelServer(PanelHub(default_config(), simulated=True), port=0) as server:
+        window._opened(server)
+        server.show(PanelHub(default_config(), simulated=False), Path("data/nastepna"))
+        window._opened(server)
+        assert window._window.confirm_close is True
+        assert len(window._window.urls) == 1  # strona wczytuje sie sama
+        window.close()
+        assert server.hub.stop_requested
+
+
 def test_zgoda_tylko_dla_wlasnej_strony() -> None:
     ours = "http://127.0.0.1:8765/?k=abc"
     assert app.same_origin("http://127.0.0.1:8765/", ours)

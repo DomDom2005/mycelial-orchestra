@@ -688,6 +688,7 @@ class Wizard:
         self.connection = connection
         #: konczy biezaca sesje, zeby petla w `cli` mogla zaczac nastepna
         self.on_switch: Callable[[], None] = lambda: None
+        self._finished = False
         self._lock = threading.RLock()
         self._cancel = threading.Event()
         self._busy = ""
@@ -743,6 +744,8 @@ class Wizard:
     def handle(self, path: str, data: dict[str, Any]) -> dict[str, Any]:
         """Polecenie ze strony; ValueError, gdy nie ma sensu."""
         action = path.removeprefix("/api/wizard/")
+        if self._finished and action not in ("state", "cancel"):
+            raise ValueError("pomiar się zakończył: zamknij program i otwórz go ponownie")
         if action == "find":
             port, host = data.get("port"), data.get("host")
             if host is not None:
@@ -988,6 +991,10 @@ class Wizard:
         with self._lock:
             pending, self._pending = self._pending, []
             return pending
+
+    def finish(self) -> None:
+        """Petla sesji sie skonczyla: okno jeszcze dziala (album, film), ale nie ma co przelaczac."""
+        self._finished = True
 
     def arrived(self, connection: Connection | None) -> None:
         """Nowa sesja juz dziala."""

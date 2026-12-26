@@ -70,6 +70,24 @@ main section { background: var(--surface); border-radius: var(--radius); padding
 main .stage { padding: 0; overflow: hidden; }
 .stage canvas { display: block; width: 100%; }
 
+.desk { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); gap: 12px; }
+.seat { background: var(--ground); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; display: grid; gap: 8px; }
+.seat header { display: flex; align-items: center; gap: 8px; font-size: .875rem; }
+.seat header span { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seat header::before { content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: #3b3846; transition: background .5s; }
+.seat.sounds header::before { background: var(--control); transition: none; }
+.seat.live.sounds header::before { background: var(--live); }
+.seat .choice { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: 6px; }
+.seat select {
+  font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px; min-height: 44px; min-width: 0;
+}
+.seat .choice button { padding: 0; }
+.seat .volume { display: grid; grid-template-columns: minmax(0, 1fr) 4.2em; align-items: center; gap: 8px; }
+.seat input { width: 100%; min-height: 32px; margin: 0; accent-color: var(--control); }
+.seat.live input { accent-color: var(--live); }
+.seat output { font-size: .8rem; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+
 .pad { display: grid; gap: 12px; }
 .cells { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; touch-action: manipulation; }
 .cells button {
@@ -122,6 +140,16 @@ details .drum { width: 100%; }
 .queue { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: .875rem; color: var(--muted); }
 .switch { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
 .switch input { width: 20px; height: 20px; accent-color: var(--human); flex: none; }
+
+.film { display: grid; gap: 12px; }
+.film progress { width: 100%; height: 10px; accent-color: var(--live); }
+.film video { display: block; width: 100%; max-height: 480px; border-radius: 8px; background: var(--ground); }
+.film-actions { display: grid; gap: 8px; }
+.film-actions a {
+  color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 14px; min-height: 44px; display: grid; place-content: center; text-decoration: none;
+}
+.film-actions a:hover { border-color: var(--muted); }
 
 .mini { display: inline-grid; grid-auto-flow: column; gap: 2px; vertical-align: middle; }
 .mini i { width: 9px; height: 9px; border-radius: 2px; background: #3b3846; }
@@ -177,12 +205,17 @@ dialog img { display: block; margin: 16px auto; border-radius: 8px; background: 
   main { grid-template-columns: minmax(0, 1fr); }
   .wide, .side { display: contents; }
   .stage { order: 1; }
-  .pad, .ear { order: 2; }
+  .pad, .ear, .film { order: 2; }
+  .orchestra { order: 3; }
   .turns { order: 3; }
   .charts { order: 4; }
   .log { order: 5; }
 }
 @media (max-width: 560px) {
+  .desk { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .seat { padding: 8px; }
+  .seat select { padding: 6px 2px; font-size: .8rem; }
+  .seat header { flex-wrap: wrap; gap: 2px 8px; }
   .room { margin-left: 0; width: 100%; }
   .room dt { font-size: .8rem; }
   .tools { width: 100%; }

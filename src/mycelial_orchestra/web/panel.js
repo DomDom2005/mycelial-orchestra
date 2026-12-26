@@ -1,4 +1,6 @@
 import { Colony } from "/colony.js";
+import { filmSection } from "/film.js";
+import { Orchestra } from "/orchestra.js";
 
 const params = new URLSearchParams(location.search);
 const key = params.get("k") ?? "";
@@ -51,7 +53,7 @@ events.onerror = () => {
   $("source").classList.add("lost");
 };
 
-async function command(path, data = {}) {
+async function command(path, data = {}, say = note) {
   try {
     const reply = await fetch(path, {
       method: "POST",
@@ -62,7 +64,7 @@ async function command(path, data = {}) {
     if (!reply.ok) throw new Error(body.error);
     return true;
   } catch (error) {
-    note(`Nie udało się: ${error.message}`);
+    say(`Nie udało się: ${error.message}`);
     return false;
   }
 }
@@ -71,12 +73,14 @@ const HANDLERS = {
   hello(m) {
     S = m;
     build();
+    orchestra.build(S.channels.map((c) => ({ ...c, subtitle: subtitle(c) })), S.instruments, S.orchestra);
     showNow();
     showControls();
     showTurns();
     showAlerts();
     showLog();
     showEar();
+    showFilm();
     $("source").classList.remove("lost");
     $("source").textContent = S.finished
       ? "Pomiar zakończony"
@@ -109,6 +113,8 @@ const HANDLERS = {
   result(m) {
     S.turns.push(m.turn);
     S.ear = m.ear;
+    S.film = m.film;
+    showFilm();
     showTurns();
     showEar();
   },
@@ -123,16 +129,19 @@ const HANDLERS = {
     showAlerts();
     showLog();
   },
+  film(m) { S.film = m.film; showFilm(); },
+  orchestra(m) { orchestra.show(m.orchestra); },
   notes(m) { playNotes(m.notes); },
   reload() { events.close(); location.reload(); }, // program przeszedl do nowej sesji
   finished() {
     S.finished = true;
-    events.close();
+    if (!inApp) events.close(); // okno programu dziala dalej i czeka na film
     $("source").textContent = "Pomiar zakończony";
     $("phase").textContent = "Koniec";
     $("remaining").textContent = "Wykresy zostają na ekranie, dane są zapisane na dysku." +
       (inApp ? " Aby zagrać jeszcze raz, zamknij okno i otwórz program ponownie." : "");
     showControls();
+    showFilm();
   },
 };
 
@@ -430,7 +439,11 @@ function voice(at, duration, frequency, volume, drum, plucked = false) {
 function playNotes(notes) {
   if (!audio?.on || recorder) return; // mikrofon nie moze slyszec odpowiedzi grzybni
   const start = audio.context.currentTime + 0.05;
-  for (const [t, duration, midi, velocity, channel] of notes) {
+  for (const [t, duration, midi, velocity, channel, box = -1] of notes) {
+    if (box >= 0) {
+      orchestra.play(box, start + t, duration, midi, velocity);
+      continue;
+    }
     const drum = channel === 9;
     voice(start + t, duration, drum ? 170 : 440 * 2 ** ((midi - 69) / 12),
       (velocity / 127) * (drum ? 0.5 : channel === PLAYER ? 0.2 : 0.12), drum, channel === PLAYER);
@@ -447,12 +460,20 @@ async function switchSound(on) {
     const limiter = context.createDynamicsCompressor();
     limiter.connect(context.destination);
     audio = { context, out: limiter, on: false };
+    orchestra.connect(context, limiter);
   }
   audio.on = on;
   await (audio.on ? audio.context.resume() : audio.context.suspend());
   $("sound").setAttribute("aria-pressed", String(audio.on));
   $("sound").textContent = audio.on ? "Wyłącz dźwięk" : "Włącz dźwięk";
+  orchestra.sound(audio.on);
 }
+
+const orchestra = new Orchestra({
+  root: $("orchestra"), note: $("orchestra-note"), el, command,
+  listen: async () => { if (!audio?.on) await switchSound(true); },
+  recording: () => Boolean(recorder),
+});
 
 // -------------------------------------------------------------- instrumenty ---
 const END_SILENCE_MS = 2000;
@@ -679,6 +700,10 @@ $("draft-hear").onclick = async () => {
   if (!audio?.on) await switchSound(true);
   playNotes(draft.notes.map((n) => [...n, PLAYER]));
 };
+
+// -------------------------------------------------------------------- film ---
+const film = filmSection({ $, key, command, inApp, onPlay: () => { if (audio?.on) switchSound(false); } });
+const showFilm = () => film.show(S.film, S.finished);
 
 // ----------------------------------------------------------------- telefon ---
 fetch(`/phone.svg?k=${encodeURIComponent(key)}`).then((reply) => {

@@ -69,6 +69,7 @@ class AppWindow:
         self._result: int | BaseException = 0
 
     def run(self, webview: Any, *, confirm_close: bool = False) -> int:
+        webview.settings["ALLOW_DOWNLOADS"] = True  # zapis MP3 z albumu: okno pyta, gdzie
         self._window = webview.create_window(
             TITLE,
             html=_page(TITLE, "Budzę grzybnię…"),
@@ -94,6 +95,8 @@ class AppWindow:
             )
         self.close()
         worker.join(CLOSE_TIMEOUT_S)
+        if self._server is not None:
+            self._server.close()
         if isinstance(self._result, BaseException):
             raise self._result
         return self._result
@@ -109,6 +112,7 @@ class AppWindow:
         with self._lock:
             known = self._server is server
             self._server = server
+            server.keep_open = True  # po zakonczeniu grania w oknie dalej dziala album
             if self._closed:
                 server.hub.leave()
                 return

@@ -254,6 +254,8 @@ function passedView() {
     ...head,
     el("section", { className: "card" },
       el("h3", {}, "Gotowe do przełączenia"),
+      $("film-progress").hidden ? null
+        : el("p", { className: "note" }, "Film, który teraz się robi, dokończy się sam. Znajdziesz go w folderze tamtej sesji."),
       check("mains", "Nic w układzie nie jest podłączone do gniazdka: ani laptop, ani płytka."),
       W.board.usb && W.on_mains ? el("p", { className: "alarm" }, "Laptop jest teraz na ładowarce. Odłącz ją.") : null,
       W.board.usb ? el("p", { className: "note" }, "Na baterii laptop wytrzyma kilka godzin. Do dłuższego zapisu płytka powinna działać z powerbanku, przez Wi-Fi.") : null,

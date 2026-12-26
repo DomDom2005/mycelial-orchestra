@@ -8,7 +8,7 @@ Trzy czesci:
 * `LivePlayer` - zamienia naplywajacy sygnal na nuty. W ciszy, sluchaniu i
   przerwie gra pojedyncze dzwieki z biezacego poziomu napiecia, a po fazie
   sluchania cala odpowiedz jako przyspieszona fraze. Gdy muzyk zagral cos na
-  instrumencie, odpowiedz brzmi w tej samej tonacji, rejestrze i tempie,
+  instrumencie, odpowiedz brzmi w tej samej tonacji i tempie,
 * wyjscie - glosnik, MIDI albo plik WAV.
 
 Pytanie o rytm idzie w osobnym watku. W tym czasie zapis trwa dalej, wiec
@@ -36,16 +36,18 @@ from .analysis import detrend
 from .config import TAP_SLOTS, ExperimentConfig, SonifyConfig
 from .devices.base import Block
 from .listeners import Listener
+from .orchestra import Orchestra
 from .rhythms import SILENCE, Rhythm
 from .sonify import (
-    PLAYER_CHANNEL,
     Note,
+    Programs,
     live_frame,
     phrase_to_notes,
     render_wav,
     rhythm_to_notes,
     signal_to_notes,
     snap_to_beat,
+    voice_channel,
 )
 
 #: Dlugosc jednego pola przy wystukiwaniu i odtwarzaniu rytmu dla ucha (sekundy).
@@ -351,11 +353,7 @@ class MidiOutput:
         self._order = itertools.count()
         self._wake = threading.Condition()
         self._closed = False
-        for channel in range(16):
-            if channel != 9:
-                # muzyka oddajemy brzmieniem pianina (0), grzybnia ma wlasna barwe
-                program = 0 if channel == PLAYER_CHANNEL else cfg.program
-                self._port.send(mido.Message("program_change", program=program, channel=channel))
+        self._programs = Programs(cfg)
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
@@ -363,8 +361,16 @@ class MidiOutput:
         now = time.monotonic()
         with self._wake:
             for n in notes:
+                if not n.loudness:
+                    continue
+                program = self._programs.change(n)
+                if program is not None:
+                    change = self._mido.Message(
+                        "program_change", program=program, channel=n.channel
+                    )
+                    heapq.heappush(self._events, (now + n.t_s, next(self._order), change))
                 on = self._mido.Message(
-                    "note_on", note=n.midi_note, velocity=n.velocity, channel=n.channel
+                    "note_on", note=n.midi_note, velocity=n.loudness, channel=n.channel
                 )
                 off = self._mido.Message("note_off", note=n.midi_note, channel=n.channel)
                 heapq.heappush(self._events, (now + n.t_s, next(self._order), on))
@@ -447,6 +453,9 @@ class LivePlayer(Listener):
         ukladzie, wiecej przy przyspieszonym symulatorze.
     history_s
         Dlugosc sygnalu, wzgledem ktorego oceniamy biezacy poziom.
+    orchestra
+        Kto na czym gra i jak glosno; domyslnie kazde pudelko na innym
+        instrumencie, a kontrole wyciszone.
     """
 
     #: Co ile sekund odsluchu pada kolejna nuta na zywo.
@@ -459,13 +468,13 @@ class LivePlayer(Listener):
         *,
         speed: float = 1.0,
         history_s: float = 600.0,
+        orchestra: Orchestra | None = None,
     ) -> None:
         self.cfg = cfg
+        self.orchestra = orchestra or Orchestra(cfg.channels)
         self.outputs = tuple(outputs)
         self.speed = speed
         self._keep = max(2, int(round(history_s * cfg.turn.sample_rate_hz)))
-        voices = [i for i, ch in enumerate(cfg.channels) if ch.group == "live"]
-        self._voices = voices or list(range(len(cfg.channels)))
         self._history = np.zeros((len(cfg.channels), 0))
         self._rhythm: Rhythm | None = None
         #: tonacja i tempo ostatniej zagranej frazy; zanim ktos zagra, z konfiguracji
@@ -478,11 +487,6 @@ class LivePlayer(Listener):
         if notes:
             for out in self.outputs:
                 out.play(notes)
-
-    def _voice(self, position: int) -> int:
-        """Kanal MIDI glosu; 9 pomijamy, bo to perkusja."""
-        channel = position % min(self.cfg.sonify.channel_voices, PLAYER_CHANNEL - 1)
-        return channel if channel < 9 else channel + 1
 
     def on_rhythm(self, plan: TurnPlan) -> None:
         """Zagraj wybrany rytm od razu, w tempie dla ucha."""
@@ -527,8 +531,9 @@ class LivePlayer(Listener):
 
     def _live_notes(self, rate: float) -> list[Note]:
         notes = []
-        for position, i in enumerate(self._voices):
-            frame = live_frame(self._history[i], rate, cfg=self._sonify)
+        for i, box in enumerate(self.cfg.channels):
+            seat = self.orchestra.seat(box.name)
+            frame = live_frame(self._history[i], rate, cfg=self._sonify, seat=seat)
             if frame["velocity"] <= 0:
                 continue
             notes.append(
@@ -537,8 +542,10 @@ class LivePlayer(Listener):
                     duration_s=self.NOTE_EVERY_S * 1.2,
                     midi_note=int(frame["midi_note"]),
                     velocity=int(frame["velocity"]),
-                    channel=self._voice(position),
-                    source=self.cfg.channels[i].name,
+                    channel=voice_channel(i, self.cfg.sonify),
+                    source=box.name,
+                    instrument=seat.instrument,
+                    gain=seat.gain,
                 )
             )
         return notes
@@ -550,7 +557,7 @@ class LivePlayer(Listener):
         self._take(rhythm)
         lead, offset = self._lead()
         phrase: list[Note] = []
-        for position, i in enumerate(self._voices):
+        for i, box in enumerate(self.cfg.channels):
             x = listen.samples[i][guard:]
             if not np.isfinite(x).any():
                 continue
@@ -559,8 +566,9 @@ class LivePlayer(Listener):
                     detrend(x, rate, self.cfg.analysis.detrend_window_s),
                     rate,
                     cfg=self._sonify,
-                    channel=self._voice(position),
-                    source=self.cfg.channels[i].name,
+                    channel=voice_channel(i, self.cfg.sonify),
+                    source=box.name,
+                    seat=self.orchestra.seat(box.name),
                 )
             )
         if self._sonify is not self.cfg.sonify:

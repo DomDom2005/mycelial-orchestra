@@ -15,6 +15,7 @@ Polecenia:
 * ``myco analyze``    - analiza zapisanej sesji
 * ``myco report``     - raport z czterema kryteriami sukcesu
 * ``myco sonify``     - MIDI i WAV z sesji
+* ``myco film``       - film MP4 z sesji: swiecaca grzybnia i jej muzyka
 * ``myco plan``       - podglad kolejnych tur bez pomiaru
 * ``myco power``      - ile tur potrzeba na efekt danej wielkosci
 * ``myco doctor``     - sprawdzenie polaczenia z ukladem
@@ -38,9 +39,10 @@ from typing import Any
 
 import numpy as np
 
-from . import analysis, drift, report, sonify
+from . import analysis, drift, film, report, sonify
 from . import app as desktop
 from .ai.selector import RhythmSelector
+from .album import Album
 from .config import TAP_SLOTS, ExperimentConfig, default_config, load_config
 from .devices.base import Device
 from .devices.esp32 import ESP32Device
@@ -76,6 +78,7 @@ from .notify import (
     load_settings,
     settings_path,
 )
+from .orchestra import Orchestra
 from .panel import (
     DEFAULT_PORT,
     Mode,
@@ -206,7 +209,7 @@ def _measurement(
     *,
     mode: Mode,
     ear: LiveEar | None = None,
-    show: Callable[[PanelHub], None] | None = None,
+    show: Callable[[PanelHub, Path], None] | None = None,
 ) -> Iterator[_Measurement]:
     """Otworz uklad, zapis, straznika i to, o co poproszono w opcjach."""
     out = Path(args.out or f"data/{args.command}-{time.strftime('%Y%m%d-%H%M%S')}")
@@ -230,21 +233,32 @@ def _measurement(
         if ear is not None:
             listeners.append(ear)
 
+        orchestra = Orchestra.open(cfg.channels, out)
         outputs = _sound_outputs(args, cfg)
         hub = None
         if _wants_panel(args):
-            hub = PanelHub(cfg, mode=mode, speed=_speed(args), simulated=simulated, ear=ear)
+            hub = PanelHub(
+                cfg,
+                mode=mode,
+                speed=_speed(args),
+                simulated=simulated,
+                ear=ear,
+                orchestra=orchestra,
+            )
+            hub.use_session(out)
             guard.handlers.append(hub.on_alert)
             listeners.append(hub)
             outputs.append(PanelSound(hub))
             if show is not None:
-                show(hub)
+                show(hub, out)
             else:
                 _announce_panel(
-                    stack.enter_context(_panel_server(args, hub)), open_browser=not args.no_browser
+                    stack.enter_context(_panel_server(args, hub, out)), open_browser=not args.no_browser
                 )
         if outputs:
-            listeners.append(stack.enter_context(LivePlayer(cfg, outputs, speed=_speed(args))))
+            orchestra.save()
+            player = LivePlayer(cfg, outputs, speed=_speed(args), orchestra=orchestra)
+            listeners.append(stack.enter_context(player))
 
         phone = load_settings()
         if phone is not None and (not simulated or args.notify):
@@ -261,8 +275,8 @@ def _measurement(
     print(f"Sesja zapisana w {out}")
 
 
-def _panel_server(args: argparse.Namespace, hub: PanelHub) -> PanelServer:
-    return PanelServer(hub, port=args.panel_port, lan=not args.local)
+def _panel_server(args: argparse.Namespace, hub: PanelHub, session: Path) -> PanelServer:
+    return PanelServer(hub, port=args.panel_port, lan=not args.local, album=Album(session))
 
 
 def _announce_panel(server: PanelServer, *, open_browser: bool) -> None:
@@ -546,20 +560,21 @@ def _play_panel(
     server: PanelServer | None = None
     with contextlib.ExitStack() as stack:
 
-        def show(hub: PanelHub) -> None:
+        def show(hub: PanelHub, session: Path) -> None:
             nonlocal server
             if server is None:
-                server = _panel_server(args, hub)
+                server = _panel_server(args, hub, session)
                 server.wizard = wizard
                 stack.enter_context(server)
                 _announce_panel(server, open_browser=not args.no_browser)
             else:
-                server.show(hub)
-            wizard.on_switch = hub.leave
+                server.show(hub, session)
+            wizard.on_switch = hub.stop
             wizard.arrived(connection)
             if on_panel is not None:
                 on_panel(server)
 
+        stack.callback(wizard.finish)
         connection = wizard.connection
         session = args
         while True:
@@ -604,7 +619,9 @@ def _session_args(args: argparse.Namespace, connection: Connection | None) -> ar
 
 
 def _play_session(
-    args: argparse.Namespace, connection: Connection | None, show: Callable[[PanelHub], None]
+    args: argparse.Namespace,
+    connection: Connection | None,
+    show: Callable[[PanelHub, Path], None],
 ) -> None:
     """Jedna sesja panelu: granie albo, po wyborze w kreatorze, sam nasluch."""
     cfg = _config(args)
@@ -747,12 +764,13 @@ def cmd_sonify(args: argparse.Namespace) -> int:
         cfg = replace(cfg, scale=args.scale)
     channels = args.channels.split(",") if args.channels else None
     notes = sonify.session_to_notes(session, channels=channels, cfg=cfg, only_live=args.only_live)
+    mapping = sonify.describe_mapping(cfg) | {"orkiestra": Orchestra.of_session(session).to_list()}
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     midi = sonify.to_midi(notes, out / "grzyb.mid", cfg=cfg)
     wav = sonify.to_wav(notes, out / "grzyb.wav", cfg=cfg)
     (out / "mapowanie.json").write_text(
-        json.dumps(sonify.describe_mapping(cfg), indent=2, ensure_ascii=False),
+        json.dumps(mapping, indent=2, ensure_ascii=False),
         encoding="utf-8",
     )
     print(
@@ -760,6 +778,15 @@ def cmd_sonify(args: argparse.Namespace) -> int:
         f"{sonify.estimate_output_duration_s(session, cfg) / 60:.1f} min"
     )
     print(f"Zapisane: {midi}, {wav}")
+    return 0
+
+
+def cmd_film(args: argparse.Namespace) -> int:
+    """Film MP4 z sesji: swiecaca grzybnia i jej muzyka."""
+    film.ensure_libraries()
+    out = Path(args.out or Path(args.session) / "koncert.mp4")
+    seconds = film.make_film(args.session, out, max_s=args.max_s)
+    print(f"Film: {out} ({seconds:.0f} s)")
     return 0
 
 
@@ -1055,6 +1082,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--channels", help="lista kanalow po przecinku")
     p.add_argument("--only-live", action="store_true")
     p.set_defaults(func=cmd_sonify)
+
+    p = sub.add_parser("film", help="film MP4 z sesji: swiecaca grzybnia i jej muzyka")
+    p.add_argument("session")
+    p.add_argument("--out", help="plik MP4 (domyslnie koncert.mp4 w katalogu sesji)")
+    p.add_argument("--max-s", type=float, default=film.MAX_FILM_S, help="najdluzszy film (s)")
+    p.set_defaults(func=cmd_film)
 
     p = sub.add_parser("plan", help="podglad kolejnych tur")
     add_config_options(p)

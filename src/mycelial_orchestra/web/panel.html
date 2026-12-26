@@ -8,6 +8,7 @@
 <title>Mycelial Orchestra</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/panel.css">
+<link rel="stylesheet" href="/album.css">
 <link rel="stylesheet" href="/wizard.css">
 </head>
 <body>
@@ -19,6 +20,7 @@
     <div><dt>Wilgotność</dt><dd id="humidity">–</dd></div>
   </dl>
   <div class="tools">
+    <button id="album-open" type="button">Album</button>
     <button id="wizard-open" type="button" hidden>Podłącz grzybnię</button>
     <button id="sound" type="button" aria-pressed="false">Włącz dźwięk</button>
     <button id="phone" type="button" hidden>Otwórz na telefonie</button>
@@ -42,6 +44,14 @@
   <div class="wide">
     <section class="stage" aria-label="Pudełka">
       <canvas id="stage" role="img" aria-label="Rysunek grzybni: rozbłyska przy skokach napięcia"></canvas>
+    </section>
+
+    <section class="orchestra" aria-labelledby="orchestra-title">
+      <div class="charts-head">
+        <h2 id="orchestra-title">Orkiestra</h2>
+        <p class="note" id="orchestra-note"></p>
+      </div>
+      <div id="orchestra" class="desk"></div>
     </section>
 
     <section class="charts" aria-labelledby="charts-title">
@@ -98,6 +108,18 @@
       <label class="switch"><input type="checkbox" id="autopilot"> <span>Gdy nikt nie gra, rytm wybiera program</span></label>
     </section>
 
+    <section class="film" id="film" aria-labelledby="film-title" hidden>
+      <h2 id="film-title">Film z koncertu</h2>
+      <p id="film-note" class="note" role="status"></p>
+      <progress id="film-progress" max="1" aria-label="Postęp robienia filmu" hidden></progress>
+      <video id="film-video" controls playsinline preload="metadata" hidden></video>
+      <div class="film-actions">
+        <button id="film-make" type="button">Zrób film</button>
+        <button id="film-show" type="button" hidden>Pokaż plik w folderze</button>
+        <a id="film-save" hidden>Zapisz film</a>
+      </div>
+    </section>
+
     <section class="ear" id="ear" aria-labelledby="ear-title" hidden>
       <h2 id="ear-title">Grzybowe ucho</h2>
       <p class="note">Model patrzy tylko na odpowiedź i zgaduje, który rytm zagrał.</p>
@@ -132,6 +154,7 @@
   <form method="dialog"><button type="submit">Zamknij</button></form>
 </dialog>
 <script type="module" src="/panel.js"></script>
+<script type="module" src="/album.js"></script>
 <script type="module" src="/wizard.js"></script>
 </body>
 </html>

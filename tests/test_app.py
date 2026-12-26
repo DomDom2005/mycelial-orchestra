@@ -28,6 +28,7 @@ class FakeWebview:
         self.pages: list[str] = []
         self.options: dict[str, Any] = {}
         self.loaded = threading.Event()
+        self.settings: dict[str, Any] = {}
 
     def create_window(self, title: str, **options: Any) -> FakeWebview:
         self.options = {"title": title, **options}
@@ -119,7 +120,7 @@ def test_okno_pyta_przed_zamknieciem_po_przejsciu_na_zywa_grzybnie() -> None:
     window._window = FakeWebview(None)
     with PanelServer(PanelHub(default_config(), simulated=True), port=0) as server:
         window._opened(server)
-        server.show(PanelHub(default_config(), simulated=False))
+        server.show(PanelHub(default_config(), simulated=False), Path("data/nastepna"))
         window._opened(server)
         assert window._window.confirm_close is True
         assert len(window._window.urls) == 1  # strona wczytuje sie sama

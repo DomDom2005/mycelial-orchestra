@@ -91,7 +91,9 @@ class _Events:
 
 
 # ----------------------------------------------------------------- serwer ---
-@pytest.mark.parametrize("path", ["/", "/panel.css", "/panel.js", "/colony.js"])
+@pytest.mark.parametrize(
+    "path", ["/", "/panel.css", "/panel.js", "/colony.js", "/album.js", "/album.css"]
+)
 def test_pliki_strony_sa_w_pakiecie(server: PanelServer, path: str) -> None:
     status, body = _get(server, path)
     assert status == 200
@@ -322,7 +324,7 @@ def test_nuty_ida_do_przegladarki(short_config: ExperimentConfig) -> None:
     client = hub.connect()
     PanelSound(hub).play([Note(0.1, 0.5, 60, 80, 1, source="live1")])
     client.messages.get_nowait()
-    assert json.loads(client.messages.get_nowait())["notes"] == [[0.1, 0.5, 60, 80, 1]]
+    assert json.loads(client.messages.get_nowait())["notes"] == [[0.1, 0.5, 60, 80, 1, 0]]
 
 
 # ------------------------------------------------------------------ rytmy ---

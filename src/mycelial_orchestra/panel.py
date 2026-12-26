@@ -16,31 +16,37 @@ import io
 import json
 import math
 import queue
+import re
 import secrets
 import socket
 import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 from urllib.parse import parse_qs, urlsplit
 
 import numpy as np
 
 from .ai.selector import RhythmSelector, TurnPlan
+from .album import PATHS as ALBUM_PATHS
+from .album import Album
 from .config import TAP_SLOTS, ExperimentConfig
 from .devices.base import Block
 from .ear import GROUP_LABELS, LiveEar
 from .experiment import TurnOutcome
+from .film import FilmDesk, show_in_folder
 from .guard import Alert
 from .instruments import PhraseBook
 from .listeners import Listener
 from .live import PlayFinished, human_plan, plan_from_text
+from .orchestra import INSTRUMENTS, Orchestra
 from .phrase import MAX_PHRASE_S, Phrase, notes_from_rows
 from .rhythms import Rhythm
 from .sonify import Note
@@ -63,7 +69,11 @@ _ASSETS = {
     "/": ("panel.html", "text/html; charset=utf-8"),
     "/panel.css": ("panel.css", "text/css; charset=utf-8"),
     "/panel.js": ("panel.js", "text/javascript; charset=utf-8"),
+    "/album.js": ("album.js", "text/javascript; charset=utf-8"),
+    "/album.css": ("album.css", "text/css; charset=utf-8"),
     "/colony.js": ("colony.js", "text/javascript; charset=utf-8"),
+    "/film.js": ("film.js", "text/javascript; charset=utf-8"),
+    "/orchestra.js": ("orchestra.js", "text/javascript; charset=utf-8"),
     "/wizard.js": ("wizard.js", "text/javascript; charset=utf-8"),
     "/wizard.css": ("wizard.css", "text/css; charset=utf-8"),
 }
@@ -123,6 +133,8 @@ class PanelHub(Listener):
         Ile razy szybciej plynie czas (symulator).
     ear
         Licznik ucha; musi byc wczesniej na liscie sluchaczy niz panel.
+    orchestra
+        Instrumenty i glosnosci pudelek, te same, ktorych uzywa `LivePlayer`.
     """
 
     #: Co ile sekund (zegarowych) panel dostaje nowe probki.
@@ -136,12 +148,14 @@ class PanelHub(Listener):
         speed: float = 1.0,
         simulated: bool = False,
         ear: LiveEar | None = None,
+        orchestra: Orchestra | None = None,
     ) -> None:
         self.config = config
         self.mode = mode
         self.speed = speed
         self.simulated = simulated
         self.ear = ear
+        self.orchestra = orchestra or Orchestra(config.channels)
         rate = config.turn.sample_rate_hz
         self.chunk_s = max(1.0 / rate, self.REFRESH_S * speed)
         keep = int(2 * config.turn.total_s * rate)
@@ -165,6 +179,8 @@ class PanelHub(Listener):
         #: repertuar sesji; bez niego panel przyjmuje tylko rytmy
         self.book: PhraseBook | None = None
         self._drafts: dict[str, tuple[Phrase, np.ndarray | None]] = {}
+        #: robi filmy z tej sesji; bez niego panel nie pokazuje guzika
+        self.film: FilmDesk | None = None
         self.finished = False
 
     # -- rozsylanie --------------------------------------------------------
@@ -236,6 +252,9 @@ class PanelHub(Listener):
                 "autopilot": self.autopilot,
                 "queue": self._queue_view(),
                 "ear": self._ear_state(),
+                "film": self._film_state(),
+                "instruments": [i.to_dict() for i in INSTRUMENTS.values()],
+                "orchestra": self.orchestra.to_list(),
                 "finished": self.finished,
             }
 
@@ -245,12 +264,18 @@ class PanelHub(Listener):
             self._rhythm = None
         self._send("turn", index=index)
 
-    def leave(self) -> None:
-        """Skoncz od razu, w srodku tury: grajacy zamknal okno programu."""
+    def stop(self) -> None:
+        """Skoncz sesje od razu, w srodku tury."""
         self.stop_requested = True
         self._left = True
         if self.on_leave is not None:
             self.on_leave()
+
+    def leave(self) -> None:
+        """Grajacy zamknal okno programu: skoncz sesje i nie rob dalej filmu."""
+        self.stop()
+        if self.film is not None:
+            self.film.cancel()
 
     def on_block(self, phase: str, block: Block, phase_offset_s: float) -> None:
         if self._left:
@@ -319,7 +344,7 @@ class PanelHub(Listener):
         }
         with self._lock:
             self._turns.append(turn)
-            self._send("result", turn=turn, ear=self._ear_state())
+            self._send("result", turn=turn, ear=self._ear_state(), film=self._film_state())
 
     def on_interruption(self, gap: Block, reason: str) -> None:
         with self._lock:
@@ -366,6 +391,27 @@ class PanelHub(Listener):
                 "guesses": {g: r.as_string() for g, r in last.guesses.items()},
             },
         }
+
+    # -- film z koncertu ---------------------------------------------------
+    def use_session(self, folder: Path) -> None:
+        """Od teraz z tej sesji mozna robic filmy."""
+        self.film = FilmDesk(folder, lambda state: self._send("film", film=self._film_state()))
+
+    def _film_state(self) -> dict[str, Any] | None:
+        if self.film is None:
+            return None
+        return {**self.film.state, "ready": self.mode == "listen" or self.film.ready()}
+
+    def make_film(self) -> None:
+        if self.film is None:
+            raise ValueError("w tym trybie panel nie robi filmów")
+        self.film.start()
+
+    def show_film(self) -> None:
+        path = self.film.path() if self.film is not None else None
+        if path is None or not path.exists():
+            raise ValueError("nie ma jeszcze filmu")
+        show_in_folder(path)
 
     # -- frazy z instrumentu -----------------------------------------------
     def _queue_view(self) -> list[str]:
@@ -428,6 +474,14 @@ class PanelHub(Listener):
     # -- polecenia z przegladarki ------------------------------------------
     def command(self, path: str, data: dict[str, Any]) -> None:
         """Wykonaj polecenie z panelu; ValueError, gdy nie ma sensu."""
+        if path == "/api/orchestra":  # wolno w kazdym trybie: zmienia dzwiek, a nie pomiar
+            self.orchestra.tune(
+                str(data.get("box", "")),
+                instrument=data.get("instrument"),
+                volume=data.get("volume"),
+            )
+            self._send("orchestra", orchestra=self.orchestra.to_list())
+            return
         if self.mode != "play":
             raise ValueError("w tym trybie rytmy wybiera program, a panel tylko pokazuje")
         with self._lock:
@@ -502,11 +556,22 @@ class PanelSound:
     def __init__(self, hub: PanelHub) -> None:
         self.hub = hub
 
+        self._boxes = {c.name: i for i, c in enumerate(hub.config.channels)}
+
     def play(self, notes: Sequence[Note]) -> None:
+        # Ostatnia liczba to numer pudelka albo -1. Glosnosc doklada przegladarka,
+        # zeby suwak dzialal od razu, takze na nuty, ktore juz brzmia.
         self.hub._send(
             "notes",
             notes=[
-                [round(n.t_s, 3), round(n.duration_s, 3), n.midi_note, n.velocity, n.channel]
+                [
+                    round(n.t_s, 3),
+                    round(n.duration_s, 3),
+                    n.midi_note,
+                    n.velocity,
+                    n.channel,
+                    self._boxes.get(n.source, -1),
+                ]
                 for n in notes
             ],
         )
@@ -527,12 +592,25 @@ class PanelServer:
     lan
         True: panel otworzy tez telefon w tej samej sieci Wi-Fi. False: tylko
         ten komputer.
+    album
+        Dawne sesje do posluchania; None: panel ich nie pokazuje.
     """
 
     def __init__(
-        self, hub: PanelHub, *, port: int = DEFAULT_PORT, lan: bool = False, key: str | None = None
+        self,
+        hub: PanelHub,
+        *,
+        port: int = DEFAULT_PORT,
+        lan: bool = False,
+        key: str | None = None,
+        album: Album | None = None,
     ) -> None:
         self.hub = hub
+        self.album = album
+        #: filmy z wczesniejszych sesji tego samego panelu, moze jeszcze nieskonczone
+        self._earlier_films: list[FilmDesk] = []
+        #: True: po pomiarze strona dziala dalej, az ktos zawola `close`
+        self.keep_open = False
         #: kreator podlaczenia plytki; tylko w `myco panel` i `myco app`
         self.wizard: Wizard | None = None
         self.lan = lan
@@ -564,9 +642,13 @@ class PanelServer:
         address = _lan_address()
         return f"http://{address}:{self.port}/?k={self.key}" if address else None
 
-    def show(self, hub: PanelHub) -> None:
+    def show(self, hub: PanelHub, session: Path) -> None:
         """Pokaz nastepna sesje pod tym samym adresem; otwarte strony wczytaja sie od nowa."""
         old, self.hub = self.hub, hub
+        if self.album is not None:
+            self.album.current = session.resolve()
+        if old.film is not None:
+            self._earlier_films.append(old.film)
         old._send("reload")
 
     def __enter__(self) -> PanelServer:
@@ -574,8 +656,18 @@ class PanelServer:
         return self
 
     def __exit__(self, *exc: object) -> None:
+        if not self.keep_open:  # zaczety film ma sie skonczyc, zanim zniknie program
+            for film in (*self._earlier_films, self.hub.film):
+                if film is not None:
+                    film.wait()
         self.hub.finish()
         self.hub.drain()
+        if not self.keep_open:
+            self.close()
+
+    def close(self) -> None:
+        for film in self._earlier_films:
+            film.cancel()
         self._httpd.shutdown()
         self._httpd.server_close()
 
@@ -598,7 +690,13 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
         def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
             pass  # wpisy o kazdym pobraniu zasypalyby okno terminala
 
-        def _reply(self, status: int, body: bytes, content_type: str) -> None:
+        def _reply(
+            self,
+            status: int,
+            body: bytes,
+            content_type: str,
+            headers: Mapping[str, str] | None = None,
+        ) -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
@@ -609,6 +707,8 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
                 "Content-Security-Policy",
                 "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'",
             )
+            for name, value in (headers or {}).items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(body)
 
@@ -644,6 +744,15 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
             elif url.path == "/events":
                 if self._allowed(key):
                     self._stream()
+            elif url.path == "/film.mp4":
+                if self._allowed(key):
+                    self._film()
+            elif url.path in ALBUM_PATHS and server.album is not None:
+                if self._allowed(key):
+                    reply = server.album.respond(
+                        url.path, parse_qs(url.query), self.headers.get("Range")
+                    )
+                    self._reply(reply.status, reply.body, reply.content_type, reply.headers)
             elif url.path == "/phone.svg":
                 if self._allowed(key):
                     phone = server.phone_url
@@ -683,12 +792,57 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
                     reply["wizard"] = server.wizard.handle(path, data)
                 elif path == "/api/notes":
                     reply["phrase"] = hub.hear_notes(data.get("notes"))
+                elif path == "/api/film":
+                    hub.make_film()
+                elif path == "/api/film/show":
+                    if self.client_address[0] != "127.0.0.1":
+                        raise ValueError("folder otworzysz tylko na komputerze z programem")
+                    hub.show_film()
                 else:
                     hub.command(path, data)
             except ValueError as exc:
                 self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             else:
                 self._json(HTTPStatus.OK, reply)
+
+        def _film(self) -> None:
+            """Ostatni film. Telefony prosza o plik po kawalku (naglowek Range)."""
+            film = server.hub.film
+            path = film.path() if film is not None else None
+            if path is None or not path.exists():
+                self._json(HTTPStatus.NOT_FOUND, {"error": "nie ma jeszcze filmu"})
+                return
+            size = path.stat().st_size
+            first, last = 0, size - 1
+            wanted = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))
+            if wanted and wanted[1]:
+                first = int(wanted[1])
+                last = min(last, int(wanted[2])) if wanted[2] else last
+            elif wanted and wanted[2]:
+                first = max(0, size - int(wanted[2]))
+            if first > last:
+                self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            part = first > 0 or last < size - 1
+            self.send_response(HTTPStatus.PARTIAL_CONTENT if part else HTTPStatus.OK)
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Content-Length", str(last - first + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if part:
+                self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            left = last - first + 1
+            with path.open("rb") as fh:
+                fh.seek(first)
+                while left > 0 and (chunk := fh.read(min(left, 262_144))):
+                    self.wfile.write(chunk)
+                    left -= len(chunk)
 
         def _stream(self) -> None:
             self.send_response(HTTPStatus.OK)

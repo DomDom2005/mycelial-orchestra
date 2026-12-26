@@ -8,6 +8,7 @@ sekundy i niczego nie nagrywa. Uruchamia to CI; pytest omija ten plik.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import sys
@@ -18,6 +19,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 import webview
+import webview.errors
 
 from mycelial_orchestra.cli import main
 from mycelial_orchestra.experiment import simulate_experiment
@@ -69,90 +71,64 @@ PLAY = """(async () => {
 })(); 0"""
 
 
-def answer_save_dialog(path: Path) -> dict[str, object]:
-    """Wpisz nazwe w systemowym oknie zapisu i nacisnij Zapisz."""
+def accept_save_dialog() -> bool:
+    """Nacisnij Zapisz w systemowym okienku zapisu, z nazwa podana przez program."""
     user32 = ctypes.windll.user32
-    kernel32 = ctypes.windll.kernel32
     user32.GetDlgItem.restype = wintypes.HWND
-    user32.SendMessageW.argtypes = [
-        wintypes.HWND,
-        wintypes.UINT,
-        wintypes.WPARAM,
-        wintypes.LPCWSTR,
-    ]
-    # druga sygnatura tej samej funkcji: tu ostatni argument to bufor na odpowiedz
-    read = ctypes.WINFUNCTYPE(
-        ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, ctypes.c_void_p
-    )(("SendMessageW", user32))
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    ours = ctypes.windll.kernel32.GetCurrentProcessId()
+    dialogs: list[int] = []
 
-    def class_name(hwnd: int) -> str:
+    def visit(hwnd: int, _: int) -> bool:
+        owner = wintypes.DWORD()
         name = ctypes.create_unicode_buffer(64)
+        user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
         user32.GetClassNameW(hwnd, name, 64)
-        return name.value
-
-    def text_of(hwnd: int) -> str:
-        text = ctypes.create_unicode_buffer(600)
-        read(hwnd, 0x000D, 600, ctypes.addressof(text))  # WM_GETTEXT
-        return text.value
+        if owner.value == ours and name.value == "#32770":
+            dialogs.append(hwnd)
+        return True
 
     for _ in range(120):
         time.sleep(0.5)
-        dialogs: list[int] = []
-        edits: list[int] = []
-
-        def top(hwnd: int, _: int, dialogs: list[int] = dialogs) -> bool:
-            owner = wintypes.DWORD()
-            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-            if owner.value == kernel32.GetCurrentProcessId() and class_name(hwnd) == "#32770":
-                dialogs.append(hwnd)
+        user32.EnumWindows(callback(visit), 0)
+        if dialogs:
+            time.sleep(2)  # okienko dopiero sie rysuje
+            user32.PostMessageW(user32.GetDlgItem(dialogs[0], 1), 0x00F5, 0, 0)  # BM_CLICK
             return True
-
-        def child(hwnd: int, _: int, edits: list[int] = edits) -> bool:
-            if class_name(hwnd) == "Edit" and user32.IsWindowVisible(hwnd):
-                edits.append(hwnd)
-            return True
-
-        user32.EnumWindows(callback(top), 0)
-        if not dialogs:
-            continue
-        time.sleep(2)  # okienko dopiero sie rysuje
-        user32.EnumChildWindows(dialogs[0], callback(child), 0)
-        if not edits:
-            continue
-        texts = [text_of(hwnd) for hwnd in edits]
-        named = [h for h, text in zip(edits, texts, strict=True) if "Mycelial" in text]
-        name_box = (named or edits)[0]
-        user32.SendMessageW(name_box, 0x000C, 0, str(path))  # WM_SETTEXT
-        typed = text_of(name_box)
-        user32.PostMessageW(user32.GetDlgItem(dialogs[0], 1), 0x00F5, 0, 0)  # BM_CLICK, IDOK
-        time.sleep(3)
-        still_open = bool(user32.IsWindow(dialogs[0]))
-        return {"pola": texts, "wpisane": typed, "otwarte": still_open}
-    return {}
+    return False
 
 
-def try_album(window: webview.Window, found: dict[str, object], target: Path) -> None:
+def saved_tracks() -> set[Path]:
+    return set((Path.home() / "Downloads").glob("Mycelial Orchestra *.mp3"))
+
+
+def try_album(window: webview.Window, found: dict[str, object]) -> None:
+    before = saved_tracks()
     window.run_js(PLAY)
-    found["okienko"] = answer_save_dialog(target)
+    found["okienko"] = accept_save_dialog()
     for _ in range(40):
         time.sleep(0.5)
-        if target.exists() and target.stat().st_size > 10_000:
+        # okienko proponuje katalog pobranych; probny plik po sprawdzeniu znika
+        new = [p for p in saved_tracks() - before if p.stat().st_size > 10_000]
+        if new:
+            head = new[0].read_bytes()[:2]
+            found["mp3"] = head[0] == 0xFF and head[1] & 0xE0 == 0xE0
+            found["plik"] = new[0].name
+            new[0].unlink()
             break
-    found["mp3"] = target.stat().st_size if target.exists() else 0
-    if not target.exists():
-        found["pobrane"] = [p.name for p in (Path.home() / "Downloads").glob("*")]
     answer = window.run_js("window.album || ''")
     found["album"] = answer if isinstance(answer, dict) else json.loads(answer or "{}")
 
 
-def ask_page(found: dict[str, object], target: Path) -> None:
+def ask_page(found: dict[str, object]) -> None:
     window = None
     try:
         for _ in range(300):
             window = webview.windows[0] if webview.windows else None
-            if window and (window.get_current_url() or "").startswith("http://127.0.0.1"):
-                break
+            # pierwszy start WebView2 w chmurze trwa czasem ponad 20 s i konczy sie wyjatkiem
+            with contextlib.suppress(webview.errors.WebViewException):
+                if window and (window.get_current_url() or "").startswith("http://127.0.0.1"):
+                    break
             time.sleep(0.1)
         time.sleep(3)
         window.run_js(ASK)
@@ -161,7 +137,7 @@ def ask_page(found: dict[str, object], target: Path) -> None:
             if answer := window.run_js("window.checked || ''"):
                 found.update(answer if isinstance(answer, dict) else json.loads(answer))
                 break
-        try_album(window, found, target)
+        try_album(window, found)
     finally:
         found["silnik"] = webview.renderer
         if window:
@@ -172,9 +148,8 @@ if __name__ == "__main__":
     found: dict[str, object] = {}
     with tempfile.TemporaryDirectory() as tmp:
         out = Path(tmp) / "sesja"
-        target = Path(tmp) / "z albumu.mp3"
         simulate_experiment(Path(tmp) / "dawna", turns_per_day=2, days=1)
-        asker = threading.Thread(target=ask_page, args=(found, target), daemon=True)
+        asker = threading.Thread(target=ask_page, args=(found,), daemon=True)
         asker.start()
         code = main(["app", "--simulate", "--local", "--panel-port", "0", "--out", str(out)])
         saved = "runner_summary" in load_session(out).meta
@@ -185,7 +160,7 @@ if __name__ == "__main__":
             code == 0
             and saved
             and found.get("mp3")
-            and found["album"].get("gra")
+            and found.get("album", {}).get("gra")
             and found.get("midi") == "tak"
             and found.get("mikrofon") in ("tak", "NotFoundError")
         )

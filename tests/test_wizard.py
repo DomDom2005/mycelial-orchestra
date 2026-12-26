@@ -442,6 +442,15 @@ class _App:
         conn.close()
         return reply.status, body
 
+    def get(self, path: str) -> dict[str, Any]:
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10.0)
+        conn.request("GET", f"{path}?k={self.key}")
+        reply = conn.getresponse()
+        body = json.loads(reply.read())
+        conn.close()
+        assert reply.status == 200, body
+        return body
+
     def do(self, action: str, **data: Any) -> dict[str, Any]:
         status, body = self.post(action, **data)
         assert status == 200, body
@@ -529,6 +538,62 @@ def test_granie_przez_kreator_trzyma_limit_napiecia(
     levels = {int(line.split()[1]) for line in plate.pulses}
     # 0,5 V to po 0,25 V w kazda strone od 1,65 V, czyli 19 stopni z 255
     assert levels == {128 - 20, 128 + 19}
+
+
+@needs_board
+@pytest.mark.usefixtures("quick")
+def test_pozostale_funkcje_ida_za_przelaczeniem(
+    plate: board.Board,
+    running: Callable[..., Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Album, ekran "Co polubila grzybnia", orkiestra i film po przejsciu na plytke."""
+    drawing, finish = threading.Event(), threading.Event()
+
+    def slow_film(session: Path, out: Path, *, progress: Callable[[float], None]) -> float:
+        drawing.set()
+        assert finish.wait(30)
+        progress(1.0)  # rzuca wyjatek, jesli ktos przerwal film
+        out.write_bytes(b"film")
+        return 12.0
+
+    monkeypatch.setattr("mycelial_orchestra.film.make_film", slow_film)
+    monkeypatch.setattr("mycelial_orchestra.film.ensure_libraries", lambda say: None)
+    app, server = running("--simulate")
+    before = server.hub
+    before.make_film()
+    assert drawing.wait(10)
+    plate.set(c0="mycelium")
+    app.do("find")
+    app.do("check", stage="needles")
+    assert app.do("switch", mode="listen", no_mains=True)["current"]
+    _until(lambda: server.hub.snapshot(), lambda s: len(s["history"]["t"]) >= 3)
+
+    simulated, live = sorted((tmp_path / "data").iterdir())
+    rows = {r["folder"]: r for r in app.get("/api/album")["sessions"]}
+    assert rows[live.name]["state"] == "recording" and rows[live.name]["simulated"] is False
+    assert rows[simulated.name]["state"] != "recording"
+    # "Co polubila grzybnia" domyslnie pokazuje te sesje, ktora trwa
+    assert app.get("/api/likes")["simulated"] is False
+
+    assert [b["name"] for b in server.hub.snapshot()["orchestra"]] == ["live1", "opornik"]
+    server.hub.command("/api/orchestra", {"box": "live1", "volume": 30})
+    assert '"volume": 30' in (live / "orkiestra.json").read_text(encoding="utf-8")
+
+    finish.set()
+    before.film.wait()
+    assert before.film.state["status"] == "done"
+    assert list(simulated.glob("koncert-*.mp4"))
+    assert server.hub.film.state["status"] == "idle"
+
+
+def test_po_koncu_pomiaru_nie_ma_czego_przelaczac(first_setup: ExperimentConfig) -> None:
+    w = Wizard(first_setup)
+    w.finish()
+    assert w.handle("/api/wizard/state", {})["current"] is None
+    with pytest.raises(ValueError, match="zakończył"):
+        w.handle("/api/wizard/find", {})
 
 
 @needs_board

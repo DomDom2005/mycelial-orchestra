@@ -89,6 +89,7 @@ from .panel import (
     qr_terminal,
 )
 from .phrase import load_phrase, load_repertoire, repertoire_rhythms
+from .preferences import Preferences
 from .recording import SessionWriter, list_sessions, load_session
 from .rhythms import library
 from .stats import required_turns
@@ -246,6 +247,7 @@ def _measurement(
                 orchestra=orchestra,
             )
             hub.use_session(out)
+            hub.preferences = Preferences(out)
             guard.handlers.append(hub.on_alert)
             listeners.append(hub)
             outputs.append(PanelSound(hub))
@@ -253,7 +255,8 @@ def _measurement(
                 show(hub, out)
             else:
                 _announce_panel(
-                    stack.enter_context(_panel_server(args, hub, out)), open_browser=not args.no_browser
+                    stack.enter_context(_panel_server(args, hub, out)),
+                    open_browser=not args.no_browser,
                 )
         if outputs:
             orchestra.save()

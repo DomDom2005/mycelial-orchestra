@@ -1,0 +1,71 @@
+/* Ekran "Co polubiła grzybnia"; kolory z panel.css */
+dialog.likes { width: min(1000px, calc(100vw - 24px)); max-width: none; max-height: calc(100dvh - 24px); padding: 0; }
+.likes-top {
+  position: sticky; top: 0; z-index: 2; background: var(--surface); border-bottom: 1px solid var(--line);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 12px 20px;
+}
+.likes-top h2 { font-size: 1.2rem; }
+.likes-top label { color: var(--muted); font-size: .875rem; min-width: 0; max-width: 100%; }
+.likes-top form { margin-left: auto; }
+.likes-top select {
+  font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 10px; min-height: 40px; max-width: 100%;
+}
+#likes-body { padding: 20px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; }
+#likes-body section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+#likes-body h3 { font-size: 1.05rem; }
+#likes-body small { color: var(--muted); font-size: .8rem; font-weight: 400; }
+
+.likes-sim { border: 1px dashed var(--human); border-radius: var(--radius); padding: 10px 14px; }
+.likes-verdict { display: flex; gap: 14px; background: var(--ground); border-radius: var(--radius); padding: 14px 16px; }
+.likes-verdict p { color: var(--muted); margin-top: 4px; max-width: 75ch; }
+.likes-mark { font-size: 1.3rem; line-height: 1.2; width: 1.2em; text-align: center; color: var(--muted); }
+.likes-verdict.yes .likes-mark { color: var(--good); }
+.likes-verdict.careful .likes-mark { color: var(--live); }
+
+.likes-legend { display: flex; flex-wrap: wrap; gap: 4px 20px; color: var(--muted); font-size: .875rem; }
+.likes-legend span { display: flex; align-items: center; gap: 7px; }
+.likes-legend .swatch { width: 18px; height: 10px; border-radius: 0 3px 3px 0; background: var(--live); }
+.likes-legend .reach { width: 18px; height: 2px; background: var(--text); }
+.likes-legend .likes-dot { position: static; margin: 0; }
+.likes-rows { list-style: none; margin: 0; padding: 0; }
+.likes-rows li {
+  display: grid; grid-template-columns: 210px minmax(0, 1fr) 130px; gap: 4px 16px; align-items: center;
+  padding: 8px 0; border-top: 1px solid var(--line);
+}
+.likes-name { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; }
+.likes-name small { width: 100%; }
+.likes-value { font-variant-numeric: tabular-nums; }
+.likes-value small { display: block; }
+.likes-plot { position: relative; height: 30px; }
+.likes-plot i { position: absolute; }
+.likes-bar { top: 8px; height: 14px; background: var(--live); border-radius: 0 4px 4px 0; }
+.likes-reach { top: 14px; height: 2px; background: var(--text); box-shadow: 0 0 0 1px var(--surface); }
+.likes-zero { top: 0; bottom: 0; width: 1px; background: var(--control); }
+.likes-dot { top: 10px; width: 10px; height: 10px; margin-left: -5px; background: var(--surface); border: 2px solid #c9c4d4; }
+.likes-dot.ring { border-radius: 50%; }
+.likes-dot.diamond { transform: rotate(45deg) scale(.85); background: #c9c4d4; }
+
+.likes-rare { padding: 0 2px; }
+.likes-rare ul { list-style: none; padding: 0; display: flex; flex-wrap: wrap; gap: 8px 24px; }
+
+.likes-scroll { overflow-x: auto; }
+.likes-scroll table { border-collapse: separate; border-spacing: 2px; font-variant-numeric: tabular-nums; width: 100%; }
+.likes-scroll th { text-align: left; font-weight: 600; padding: 4px 10px 4px 0; white-space: nowrap; }
+.likes-scroll thead th { color: var(--muted); font-weight: 500; font-size: .8rem; }
+.likes-scroll tbody th { position: sticky; left: 0; background: var(--surface); }
+.likes-scroll td { padding: 6px 10px; border-radius: 4px; white-space: nowrap; background: color-mix(in srgb, #a4690f var(--heat, 0%), var(--raised)); }
+.likes-scroll td small { margin-left: 6px; }
+#likes-body .likes-scroll td small { color: #d6d0dc; }
+.likes-scroll td.none, .likes-scroll td.trend { background: none; color: var(--muted); }
+.likes-scroll .control th { color: var(--muted); font-weight: 500; }
+.likes-scroll .control td { background: var(--raised); }
+.likes-about p { color: var(--muted); font-size: .9rem; max-width: 80ch; }
+
+@media (max-width: 700px) {
+  #likes-body { padding: 14px; }
+  .likes-top { padding: 10px 14px; }
+  .likes-rows li { grid-template-columns: minmax(0, 1fr) auto; }
+  .likes-rows .likes-name { grid-column: 1 / -1; }
+  .likes-value small { max-width: 110px; }
+}

@@ -32,6 +32,7 @@ The program's messages, the reports and the files in `docs/` are in Polish.
 - [Playing an instrument](#playing-an-instrument)
 - [Experiment guard](#experiment-guard)
 - [Fungal ear](#fungal-ear)
+- [What the mycelium liked](#what-the-mycelium-liked)
 - [What one turn looks like](#what-one-turn-looks-like)
 - [How the response is measured](#how-the-response-is-measured)
 - [How the AI works](#how-the-ai-works)
@@ -60,6 +61,7 @@ The program's messages, the reports and the files in `docs/` are in Polish.
 | Guard | `guard.py`, `notify.py` | detects faults during a recording and notifies your phone |
 | Fungal ear | `ear.py` | guesses the rhythm from the response alone, living mycelium against controls |
 | Orchestra | `orchestra.py` | an instrument and a volume for every box |
+| What it liked | `preferences.py` | which phrases the sample responds to most, day by day, against controls |
 | Sonification | `sonify.py` | signal → MIDI and WAV, no external synthesizer |
 | AI | `ai/` | Bayesian regression on rhythm features, Thompson or UCB |
 | Experiment | `experiment.py` | turn loop, safety, learning on the fly |
@@ -431,6 +433,50 @@ The panel shows a running score while the measurement lasts. It learns only from
 earlier rounds and is there to watch; the conclusion comes from the report
 `ucho.md`.
 
+## What the mycelium liked
+
+Click "Co polubiła grzybnia" in the panel. The screen shows which phrases this
+sample responds to most strongly, how the controls did on the same phrases, and
+how it changes from day to day. It is computed from the recorded turns, so it
+also works for a measurement that is still running.
+
+![What the mycelium liked: a ranking of phrases next to the controls](docs/images/likes.jpg)
+
+It names a favourite only when all of this holds:
+
+- the phrase was played at least 3 times and there were at least 3 silent turns,
+- living mycelium responds more than killed mycelium **and** more than bare
+  substrate, each compared separately,
+- the phrase stands out from the others in a permutation test with Holm
+  correction, shuffled within days,
+- the controls do not tell the phrases apart. If they do, it may be the
+  electronics, and the screen says so.
+
+Otherwise it says what is missing. **Every box may like something else.** The
+average over the boxes then shows no favourite, so you can pick a single box.
+
+**Days.** A change needs at least 6 turns of the same phrase on different days.
+For the whole sample the unit is a block of about 4 hours, because neighbouring
+turns resemble each other. The screen does not know the cause of a change: it
+can be habituation, drying or moved electrodes.
+
+**Which recordings.** Sessions with real mycelium from the same folder and with
+the same settings are combined, on the assumption that the boxes still hold the
+same samples; you can also choose only the current session. Simulator sessions
+are marked as simulated and are never combined, neither with real ones nor with
+each other. To see several days at once:
+
+```bash
+myco run --simulate --days 5 --turns 72 --out data/five-days   # a few minutes at most
+myco panel --simulate     # then choose that session under "Dane"
+```
+
+On artificial data in which every phrase worked equally well, the screen named a
+wrong favourite or least favourite in about 3 to 7% of 200 runs. In a five-day
+simulated session the ranking of a single box agreed with the hidden taste of
+that box (rank correlation 0.68 to 0.89 in the four boxes). It has not been
+tried on real mycelium.
+
 ## What one turn looks like
 
 ```
@@ -687,6 +733,7 @@ src/mycelial_orchestra/
     guard.py                  detecting faults during a recording
     notify.py                 notifications on a phone (ntfy)
     ear.py                    guessing the rhythm from the response
+    preferences.py            which phrases the sample responds to, day by day
     listeners.py              how sound, panel, guard and ear hook into a measurement
     orchestra.py              instruments and volumes of the boxes
     sonify.py                 MIDI and WAV

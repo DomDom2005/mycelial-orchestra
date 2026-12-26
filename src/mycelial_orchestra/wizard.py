@@ -993,7 +993,7 @@ class Wizard:
             return pending
 
     def finish(self) -> None:
-        """Petla sesji sie skonczyla: okno jeszcze dziala (album, film), ale nie ma co przelaczac."""
+        """Petla sesji sie skonczyla: okno dziala dalej, ale nie ma juz czego przelaczac."""
         self._finished = True
 
     def arrived(self, connection: Connection | None) -> None:

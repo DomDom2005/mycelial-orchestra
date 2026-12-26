@@ -48,6 +48,7 @@ from .listeners import Listener
 from .live import PlayFinished, human_plan, plan_from_text
 from .orchestra import INSTRUMENTS, Orchestra
 from .phrase import MAX_PHRASE_S, Phrase, notes_from_rows
+from .preferences import Preferences
 from .rhythms import Rhythm
 from .sonify import Note
 from .transcribe import ANALYSIS_RATE_HZ, transcribe
@@ -76,6 +77,8 @@ _ASSETS = {
     "/orchestra.js": ("orchestra.js", "text/javascript; charset=utf-8"),
     "/wizard.js": ("wizard.js", "text/javascript; charset=utf-8"),
     "/wizard.css": ("wizard.css", "text/css; charset=utf-8"),
+    "/likes.js": ("likes.js", "text/javascript; charset=utf-8"),
+    "/likes.css": ("likes.css", "text/css; charset=utf-8"),
 }
 
 
@@ -178,6 +181,8 @@ class PanelHub(Listener):
         self._queue: deque[str | Phrase] = deque()
         #: repertuar sesji; bez niego panel przyjmuje tylko rytmy
         self.book: PhraseBook | None = None
+        #: ekran "Co polubila grzybnia"; bez niego strona nie pokazuje przycisku
+        self.preferences: Preferences | None = None
         self._drafts: dict[str, tuple[Phrase, np.ndarray | None]] = {}
         #: robi filmy z tej sesji; bez niego panel nie pokazuje guzika
         self.film: FilmDesk | None = None
@@ -753,6 +758,10 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
                         url.path, parse_qs(url.query), self.headers.get("Range")
                     )
                     self._reply(reply.status, reply.body, reply.content_type, reply.headers)
+            elif url.path == "/api/likes":
+                if self._allowed(key):
+                    query = parse_qs(url.query)
+                    self._likes(query.get("set", [""])[0], query.get("box", [""])[0])
             elif url.path == "/phone.svg":
                 if self._allowed(key):
                     phone = server.phone_url
@@ -762,6 +771,16 @@ def _handler(server: PanelServer) -> type[BaseHTTPRequestHandler]:
                         self._reply(HTTPStatus.OK, qr_svg(phone), "image/svg+xml")
             else:
                 self._json(HTTPStatus.NOT_FOUND, {"error": "nie ma takiej strony"})
+
+        def _likes(self, chosen: str, box: str) -> None:
+            preferences = server.hub.preferences
+            if preferences is None:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "ten pomiar nie ma zapisu sesji"})
+                return
+            try:
+                self._json(HTTPStatus.OK, preferences.view(chosen, box))
+            except ValueError as exc:
+                self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
 
         def do_POST(self) -> None:  # noqa: N802
             hub = server.hub  # po przelaczeniu sesji jest inny

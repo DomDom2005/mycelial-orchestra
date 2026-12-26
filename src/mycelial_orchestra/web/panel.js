@@ -1,4 +1,5 @@
 import { Colony } from "/colony.js";
+import { filmSection } from "/film.js";
 import { Orchestra } from "/orchestra.js";
 
 const params = new URLSearchParams(location.search);
@@ -52,7 +53,7 @@ events.onerror = () => {
   $("source").classList.add("lost");
 };
 
-async function command(path, data = {}) {
+async function command(path, data = {}, say = note) {
   try {
     const reply = await fetch(path, {
       method: "POST",
@@ -63,7 +64,7 @@ async function command(path, data = {}) {
     if (!reply.ok) throw new Error(body.error);
     return true;
   } catch (error) {
-    note(`Nie udało się: ${error.message}`);
+    say(`Nie udało się: ${error.message}`);
     return false;
   }
 }
@@ -79,6 +80,7 @@ const HANDLERS = {
     showAlerts();
     showLog();
     showEar();
+    showFilm();
     $("source").classList.remove("lost");
     $("source").textContent = S.finished
       ? "Pomiar zakończony"
@@ -111,6 +113,8 @@ const HANDLERS = {
   result(m) {
     S.turns.push(m.turn);
     S.ear = m.ear;
+    S.film = m.film;
+    showFilm();
     showTurns();
     showEar();
   },
@@ -125,16 +129,18 @@ const HANDLERS = {
     showAlerts();
     showLog();
   },
+  film(m) { S.film = m.film; showFilm(); },
   orchestra(m) { orchestra.show(m.orchestra); },
   notes(m) { playNotes(m.notes); },
   finished() {
     S.finished = true;
-    events.close();
+    if (!inApp) events.close(); // okno programu dziala dalej i czeka na film
     $("source").textContent = "Pomiar zakończony";
     $("phase").textContent = "Koniec";
     $("remaining").textContent = "Wykresy zostają na ekranie, dane są zapisane na dysku." +
       (inApp ? " Aby zagrać jeszcze raz, zamknij okno i otwórz program ponownie." : "");
     showControls();
+    showFilm();
   },
 };
 
@@ -693,6 +699,10 @@ $("draft-hear").onclick = async () => {
   if (!audio?.on) await switchSound(true);
   playNotes(draft.notes.map((n) => [...n, PLAYER]));
 };
+
+// -------------------------------------------------------------------- film ---
+const film = filmSection({ $, key, command, inApp, onPlay: () => { if (audio?.on) switchSound(false); } });
+const showFilm = () => film.show(S.film, S.finished);
 
 // ----------------------------------------------------------------- telefon ---
 fetch(`/phone.svg?k=${encodeURIComponent(key)}`).then((reply) => {

@@ -15,6 +15,7 @@ Polecenia:
 * ``myco analyze``    - analiza zapisanej sesji
 * ``myco report``     - raport z czterema kryteriami sukcesu
 * ``myco sonify``     - MIDI i WAV z sesji
+* ``myco film``       - film MP4 z sesji: swiecaca grzybnia i jej muzyka
 * ``myco plan``       - podglad kolejnych tur bez pomiaru
 * ``myco power``      - ile tur potrzeba na efekt danej wielkosci
 * ``myco doctor``     - sprawdzenie polaczenia z ukladem
@@ -37,7 +38,7 @@ from typing import Any
 
 import numpy as np
 
-from . import analysis, drift, report, sonify
+from . import analysis, drift, film, report, sonify
 from . import app as desktop
 from .ai.selector import RhythmSelector
 from .album import Album
@@ -238,6 +239,7 @@ def _measurement(
                 ear=ear,
                 orchestra=orchestra,
             )
+            hub.use_session(out)
             guard.handlers.append(hub.on_alert)
             listeners.append(hub)
             outputs.append(PanelSound(hub))
@@ -689,6 +691,15 @@ def cmd_sonify(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_film(args: argparse.Namespace) -> int:
+    """Film MP4 z sesji: swiecaca grzybnia i jej muzyka."""
+    film.ensure_libraries()
+    out = Path(args.out or Path(args.session) / "koncert.mp4")
+    seconds = film.make_film(args.session, out, max_s=args.max_s)
+    print(f"Film: {out} ({seconds:.0f} s)")
+    return 0
+
+
 def cmd_plan(args: argparse.Namespace) -> int:
     """Podglad kolejnych tur: co zagra AI, a co losowanie."""
     cfg = _config(args)
@@ -981,6 +992,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--channels", help="lista kanalow po przecinku")
     p.add_argument("--only-live", action="store_true")
     p.set_defaults(func=cmd_sonify)
+
+    p = sub.add_parser("film", help="film MP4 z sesji: swiecaca grzybnia i jej muzyka")
+    p.add_argument("session")
+    p.add_argument("--out", help="plik MP4 (domyslnie koncert.mp4 w katalogu sesji)")
+    p.add_argument("--max-s", type=float, default=film.MAX_FILM_S, help="najdluzszy film (s)")
+    p.set_defaults(func=cmd_film)
 
     p = sub.add_parser("plan", help="podglad kolejnych tur")
     add_config_options(p)

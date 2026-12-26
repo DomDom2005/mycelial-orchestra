@@ -415,7 +415,8 @@ def _read_signal(path: Path) -> tuple[list[str], list[list[str]]]:
     header: list[str] = []
     rows: list[list[str]] = []
     with opener(path, "rt", encoding="utf-8", newline="") as fh:  # type: ignore[operator]
-        reader = csv.reader(fh)
+        # sesja moze wlasnie trwac: wiersz bez konca linii jest zapisany do polowy
+        reader = csv.reader(line for line in fh if line.endswith("\n"))
         try:
             header = next(reader, [])
             rows.extend(row for row in reader if row)

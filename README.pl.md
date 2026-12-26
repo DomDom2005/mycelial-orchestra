@@ -192,6 +192,24 @@ tej sesji. Sesja, której nikt nie słuchał, nie ma tego pliku i wtedy wszystki
 pudełka grają tak samo głośno. `--channels killed1` pozwala usłyszeć pudełko, nawet
 jeśli było wyciszone.
 
+### Film z koncertu
+
+„Zrób film” w części „Film z koncertu” robi pionowy plik MP4 (H.264 i AAC, czyli
+formaty, które odtwarza każdy telefon) ze świecącą grzybnią i jej muzyką. Guzik
+działa, gdy grzybnia odpowie na pierwszy rytm. Film trwa do około 75 sekund: program
+wybiera najmocniejsze odpowiedzi, a najpierw tury zagrane przez człowieka. Gotowy film
+obejrzysz od razu w panelu. „Zapisz film” zapisuje kopię, także na telefonie z otwartym
+panelem, a „Pokaż plik w folderze” otwiera katalog sesji.
+
+<img src="docs/images/film.jpg" alt="Klatka z filmu" width="240">
+
+Obraz i dźwięk powstają z tej samej listy nut, więc pudełko rozbłyska w chwili, gdy
+zaczyna się jego nuta. Gra orkiestra ustawiona w tej sesji. Film z symulatora ma pod
+tytułem napis „symulowana grzybnia”. Odpowiedź jest przyspieszona 30 razy i to też
+jest napisane na dole obrazu.
+
+`myco film data/nazwa-sesji` robi film z dowolnej wcześniejszej sesji.
+
 ### Jako aplikacja
 
 ```bash

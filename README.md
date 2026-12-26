@@ -194,6 +194,24 @@ settings of that session. A session nobody listened to has no such file: then al
 boxes play equally loud. `--channels killed1` makes a box audible even if it was
 muted.
 
+### Concert film
+
+"Zrób film" in the "Film z koncertu" section makes a vertical MP4 (H.264 and AAC,
+the formats every phone plays) with the glowing mycelium and its music. The button
+works once the mycelium has answered the first rhythm. The film lasts up to about
+75 seconds: the program picks the strongest answers, and turns played by a human
+come first. The result plays right in the panel; "Zapisz film" saves a copy, also on
+a phone that has the panel open, and "Pokaż plik w folderze" opens the session folder.
+
+<img src="docs/images/film.jpg" alt="A frame of the concert film" width="240">
+
+Picture and sound come from the same list of notes, so a box flashes at the moment
+its note starts. The music is the orchestra you set for that session. A film from the
+simulator says "symulowana grzybnia" under the title. The answer is sped up 30 times,
+which is written at the bottom of the picture.
+
+`myco film data/session-name` makes a film from any earlier session.
+
 ### As an app
 
 ```bash

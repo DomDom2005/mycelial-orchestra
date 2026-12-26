@@ -141,6 +141,16 @@ details .drum { width: 100%; }
 .switch { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
 .switch input { width: 20px; height: 20px; accent-color: var(--human); flex: none; }
 
+.film { display: grid; gap: 12px; }
+.film progress { width: 100%; height: 10px; accent-color: var(--live); }
+.film video { display: block; width: 100%; max-height: 480px; border-radius: 8px; background: var(--ground); }
+.film-actions { display: grid; gap: 8px; }
+.film-actions a {
+  color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 14px; min-height: 44px; display: grid; place-content: center; text-decoration: none;
+}
+.film-actions a:hover { border-color: var(--muted); }
+
 .mini { display: inline-grid; grid-auto-flow: column; gap: 2px; vertical-align: middle; }
 .mini i { width: 9px; height: 9px; border-radius: 2px; background: #3b3846; }
 .mini i.x { background: var(--human); }
@@ -195,7 +205,7 @@ dialog img { display: block; margin: 16px auto; border-radius: 8px; background: 
   main { grid-template-columns: minmax(0, 1fr); }
   .wide, .side { display: contents; }
   .stage { order: 1; }
-  .pad, .ear { order: 2; }
+  .pad, .ear, .film { order: 2; }
   .orchestra { order: 3; }
   .turns { order: 3; }
   .charts { order: 4; }

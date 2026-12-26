@@ -55,9 +55,20 @@ jobs:
           python -m pip install --upgrade pip
           pip install -e ".[dev,app]"
       - name: Testy okna i panelu
-        run: pytest -q tests/test_app.py tests/test_panel.py tests/test_album.py
+        run: pytest -q tests/test_app.py tests/test_panel.py tests/test_album.py tests/test_film.py
       - name: Prawdziwe okno, MIDI, mikrofon i album
         run: python tests/check_window.py
+      - name: Film w prawdziwym oknie, z pobraniem brakujacego pakietu
+        if: ${{ !cancelled() }}
+        run: |
+          pip uninstall -y av
+          python tests/check_film_window.py film-z-okna
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: film-z-okna
+          path: film-z-okna/*.mp4
+          retention-days: 14
       - name: Skrot na pulpicie
         shell: pwsh
         run: |

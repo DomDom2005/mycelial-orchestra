@@ -35,6 +35,7 @@ def test_pomoc_wymienia_wszystkie_polecenia() -> None:
         "ear",
         "notify",
         "phrase",
+        "film",
     }
 
 
